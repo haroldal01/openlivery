@@ -30,32 +30,32 @@ export type Colors = {
 };
 
 const light: Colors = {
-  ink: "#17213b",
-  muted: "#68718a",
-  subtle: "#929ab0",
-  line: "#e2e6ee",
+  ink: "#171717",
+  muted: "#626262",
+  subtle: "#6b6b6b",
+  line: "#e6e6e6",
   surface: "#ffffff",
   // The conversation sits on `canvas` and incoming bubbles are `bubbleIn`, so
   // those two carry the whole readability of a chat. They are pulled apart
   // deliberately: a received message has to be obvious at a glance, the way it
   // is in every messaging app.
-  canvas: "#e7eaf0",
+  canvas: "#fafafa",
   raised: "#ffffff",
-  danger: "#d95757",
+  danger: "#b3212a",
   bubbleIn: "#ffffff",
   pressed: "rgba(0,0,0,0.05)",
 };
 
 const dark: Colors = {
-  ink: "#f2f4f8",
-  muted: "#9aa3b8",
-  subtle: "#7b8399",
-  line: "#2a2f3a",
-  surface: "#161a21",
-  canvas: "#0b0d11",
-  raised: "#1c212a",
-  danger: "#ff6b6b",
-  bubbleIn: "#262d3a",
+  ink: "#ededed",
+  muted: "#a1a1a1",
+  subtle: "#969696",
+  line: "#2e2e2e",
+  surface: "#111111",
+  canvas: "#0a0a0a",
+  raised: "#161616",
+  danger: "#ff8b93",
+  bubbleIn: "#202020",
   pressed: "rgba(255,255,255,0.07)",
 };
 

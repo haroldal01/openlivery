@@ -9,8 +9,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]  # monorepo root (used for a sha
 
 
 class Settings(BaseSettings):
-    app_name: str = "OpenLivery API"
-    database_url: str = "postgresql+psycopg://openlivery:openlivery@localhost:5432/openlivery"
+    app_name: str = "Nauvix API"
+    database_url: str = "postgresql+psycopg://nauvix:nauvix@localhost:5432/nauvix"
     secret_key: str = "dev-local-change-this-key-please"
     encryption_key: str = "dev-local-change-this-key-too"
     frontend_url: str = "http://localhost:3000"
@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     # upload the sample file of a template header: Meta files uploads under
     # the app, not the business account.
     whatsapp_app_id: str = ""
+    kapso_api_key: str = ""
+    kapso_base_url: str = "https://api.kapso.ai"
+    kapso_webhook_secret: str = ""
     # Speech-to-text models offered for the audio capability. OpenRouter serves
     # them through its audio endpoint but lists them nowhere its API exposes,
     # so the offer is declared here; every other model is read live.

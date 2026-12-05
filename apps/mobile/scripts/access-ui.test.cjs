@@ -34,6 +34,7 @@ function fixture({ language = 'en', permissions = [], loginError, loginWait } = 
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     'expo-localization': { getLocales: () => [{ languageCode: language }] },
     '../api': api,
+    '../typography': { Text: 'Text', TextInput: 'TextInput' },
     '../theme': { contrastOn: () => '#fff', readableBrand: (v) => v, tint: (v) => v, useColors: () => ({}), useIsDark: () => false },
     '../privacy': { privacyUrl: () => '', supportUrl: () => '' },
     '../../assets/icon.png': 1,

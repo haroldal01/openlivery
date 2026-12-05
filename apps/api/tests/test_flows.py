@@ -62,7 +62,7 @@ def test_chat_completion_uses_chat_completions_and_reads_cost(monkeypatch):
     assert answer.text == "OK"
     assert captured["url"].endswith("/chat/completions")
     assert captured["headers"]["Authorization"] == "Bearer secret"
-    assert captured["headers"]["X-Title"] == "OpenLivery"
+    assert captured["headers"]["X-Title"] == "Nauvix"
     assert captured["payload"]["messages"] == [{"role": "system", "content": "Be brief"}, {"role": "user", "content": "Hello"}]
     assert captured["payload"]["usage"] == {"include": True}  # ask the router to price the call
     assert captured["payload"]["max_tokens"] == 100
@@ -461,7 +461,7 @@ def test_custom_portal_domain_flow(authenticated_client: TestClient, monkeypatch
     body = client.put(f"/api/clients/{customer['id']}/domain", json={"domain": "Chat.Brand.com"}).json()
     assert body["domain"] == "chat.brand.com"
     assert body["verified"] is False
-    assert body["txt_host"] == "_openlivery-challenge.chat.brand.com"
+    assert body["txt_host"] == "_nauvix-challenge.chat.brand.com"
     token = body["txt_value"]
     assert token
 

@@ -11,19 +11,15 @@ const OPTIONS: Record<ThemePreference, { labelKey: I18nKey; icon: typeof Sun }> 
   dark: { labelKey: "shell.themeDark", icon: Moon },
 };
 
-// Appearance preference row in the sidebar footer: one button that shows the
-// current mode and cycles system, light, dark on each press.
-export function ThemeSwitcher() {
+export function ThemeSwitcher({ compact = false }: { compact?: boolean }) {
   const t = useT();
   const { preference, setTheme } = useTheme();
   const { labelKey, icon: Icon } = OPTIONS[preference];
   const next = ORDER[(ORDER.indexOf(preference) + 1) % ORDER.length];
-  return (
-    <div className="pref-row">
-      <span><Sun size={14} />{t("shell.theme")}</span>
-      <button type="button" className="pref-cycle" onClick={() => setTheme(next)} title={t(OPTIONS[next].labelKey)} aria-label={`${t("shell.theme")}: ${t(labelKey)}`}>
-        <Icon size={14} /> {t(labelKey)}
-      </button>
-    </div>
+  const control = (
+    <button type="button" className={compact ? "workspace-theme" : "pref-cycle"} onClick={() => setTheme(next)} title={t(OPTIONS[next].labelKey)} aria-label={`${t("shell.theme")}: ${t(labelKey)}`}>
+      <Icon size={15} aria-hidden="true" /><span>{t(labelKey)}</span>
+    </button>
   );
+  return compact ? control : <div className="pref-row"><span><Sun size={14} />{t("shell.theme")}</span>{control}</div>;
 }

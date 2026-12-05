@@ -8,11 +8,10 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text, TextInput } from "../typography";
 import { ApiError, normalizeServerUrl, signIn, type Session } from "../api";
 import { BRAND_COLOR, BRAND_NAME, DEFAULT_SERVER, HOSTED, hostedServerFor } from "../brand";
 import { useStrings } from "../i18n";
@@ -235,12 +234,12 @@ export function SignInScreen({ onSignedIn }: { onSignedIn: (server: string, sess
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   scroll: { flexGrow: 1, justifyContent: "center", padding: 24 },
-  header: { marginBottom: 28 },
-  brandIcon: { width: 68, height: 68, borderRadius: 17, marginBottom: 12 },
+  header: { alignSelf: "center", width: "100%", maxWidth: 460, marginBottom: 24 },
+  brandIcon: { width: 56, height: 56, borderRadius: 11, marginBottom: 16 },
   brandName: { fontSize: 13, fontWeight: "600", marginBottom: 8 },
-  title: { fontSize: 30, fontWeight: "700", letterSpacing: -0.5 },
+  title: { fontSize: 30, fontWeight: "600", letterSpacing: -1 },
   subtitle: { marginTop: 8, fontSize: 15, lineHeight: 21 },
-  form: { borderRadius: 16, padding: 20, borderWidth: StyleSheet.hairlineWidth },
+  form: { alignSelf: "center", width: "100%", maxWidth: 460, borderRadius: 10, padding: 20, borderWidth: StyleSheet.hairlineWidth },
   switcher: { flexDirection: "row", borderRadius: 9, padding: 3, gap: 3 },
   switcherOption: { flex: 1, paddingVertical: 8, borderRadius: 7, alignItems: "center" },
   switcherOptionOn: Platform.select({
@@ -254,13 +253,13 @@ const styles = StyleSheet.create({
   input: {
     height: 48,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 10,
+    borderRadius: 7,
     paddingHorizontal: 14,
     fontSize: 16,
   },
   hint: { marginTop: 6, fontSize: 12, lineHeight: 17 },
   error: { marginTop: 16, fontSize: 14, lineHeight: 19 },
-  button: { marginTop: 24, height: 50, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  button: { marginTop: 24, minHeight: 50, borderRadius: 7, alignItems: "center", justifyContent: "center" },
   buttonDisabled: { opacity: 0.45 },
   buttonText: { fontSize: 16, fontWeight: "600" },
   privacyLinks: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", columnGap: 24, marginTop: 16 },

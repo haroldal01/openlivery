@@ -1,4 +1,4 @@
-module github.com/sarrazola/openlivery/apps/whatsapp
+module github.com/sarrazola/nauvix/apps/whatsapp
 
 go 1.27.0
 

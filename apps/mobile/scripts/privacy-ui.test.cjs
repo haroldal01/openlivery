@@ -22,6 +22,7 @@ function fixture({ accepted = false, disclosed = true, language = 'en', acceptWa
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     'expo-localization': { getLocales: () => [{ languageCode: language }] },
     '../theme': { contrastOn: () => '#fff', readableBrand: (color) => color, useColors: () => ({}), useIsDark: () => false },
+    '../typography': { Text: 'Text' },
     '../privacy': { privacyUrl: () => 'https://workspace.test/privacy', supportUrl: () => 'https://workspace.test/support' },
   };
   function load(relative) {

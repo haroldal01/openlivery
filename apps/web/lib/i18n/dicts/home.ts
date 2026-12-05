@@ -1,20 +1,22 @@
 // UI strings for the "home" area. Fill `en` and mirror it in `es`.
 const en = {
   head: {
-    eyebrow: "Agency overview",
-    title: "Hello 👋",
+    title: "Agency overview",
     description: "Everything happening with your clients and agents, in one place.",
   },
   nextSteps: {
     title: "First steps",
-    subtitle: "Get your workspace ready to start chatting",
-    step1Title: "Create a client",
+    step1Title: "Create first client",
     step1Desc: "Add their business context.",
     step2Title: "Set up an agent",
     step2Desc: "Define instructions and personality.",
     step3Title: "Connect your model",
     step3Desc: "Use your own API key.",
     dismiss: "Hide",
+    completed: "Completed",
+    next: "Next step",
+    pending: "Pending",
+    allCompleted: "All setup steps are complete.",
   },
   metrics: {
     clients: "Clients",
@@ -26,7 +28,7 @@ const en = {
     channels: "Channels",
     channelsConnected: "{count} connected",
   },
-  range: { days: "Last {count} days" },
+  range: { label: "Date range", days: "Last {count} days" },
   activity: {
     title: "Activity",
     subtitle: "New conversations · last {count} days",
@@ -58,20 +60,22 @@ const en = {
 
 const es: typeof en = {
   head: {
-    eyebrow: "Resumen de agencia",
-    title: "Hola 👋",
+    title: "Resumen de agencia",
     description: "Todo lo que ocurre con tus clientes y agentes, en un solo lugar.",
   },
   nextSteps: {
     title: "Primeros pasos",
-    subtitle: "Deja tu espacio de trabajo listo para empezar a conversar",
-    step1Title: "Crea un cliente",
+    step1Title: "Crear primer cliente",
     step1Desc: "Agrega su contexto de negocio.",
     step2Title: "Configura un agente",
     step2Desc: "Define instrucciones y personalidad.",
     step3Title: "Conecta tu modelo",
     step3Desc: "Usa tu propia clave de API.",
     dismiss: "Ocultar",
+    completed: "Completado",
+    next: "Siguiente paso",
+    pending: "Pendiente",
+    allCompleted: "Ya completaste la configuración inicial.",
   },
   metrics: {
     clients: "Clientes",
@@ -83,7 +87,7 @@ const es: typeof en = {
     channels: "Canales",
     channelsConnected: "{count} conectados",
   },
-  range: { days: "Últimos {count} días" },
+  range: { label: "Rango de fechas", days: "Últimos {count} días" },
   activity: {
     title: "Actividad",
     subtitle: "Conversaciones nuevas · últimos {count} días",

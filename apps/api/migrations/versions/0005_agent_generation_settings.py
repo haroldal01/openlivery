@@ -1,7 +1,7 @@
 """Add agent generation settings: temperature, max_tokens, memory_limit.
 
 Revision ID: 0005_agent_generation_settings
-Revises: 0004_openlivery_brand
+Revises: 0004_nauvix_brand
 """
 
 import sqlalchemy as sa
@@ -9,7 +9,7 @@ from alembic import op
 
 
 revision = "0005_agent_generation_settings"
-down_revision = "0004_openlivery_brand"
+down_revision = "0004_nauvix_brand"
 branch_labels = None
 depends_on = None
 

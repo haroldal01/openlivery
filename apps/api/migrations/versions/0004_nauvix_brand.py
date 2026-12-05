@@ -1,13 +1,13 @@
-"""Actualiza el color predeterminado de la identidad OpenLivery.
+"""Actualiza el color predeterminado de la identidad Nauvix.
 
-Revision ID: 0004_openlivery_brand
+Revision ID: 0004_nauvix_brand
 Revises: 0003_whatsapp_channel
 """
 
 from alembic import op
 
 
-revision = "0004_openlivery_brand"
+revision = "0004_nauvix_brand"
 down_revision = "0003_whatsapp_channel"
 branch_labels = None
 depends_on = None

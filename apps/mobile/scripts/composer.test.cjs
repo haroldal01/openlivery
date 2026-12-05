@@ -60,7 +60,7 @@ function fixture({ replyWait, failSend = false, nativeRecording = true, captured
   };
   const native = {
     ...Object.fromEntries(['ActivityIndicator', 'FlatList', 'KeyboardAvoidingView', 'Pressable', 'Text', 'TextInput', 'View', 'Modal'].map((name) => [name, name])),
-    StyleSheet: { create: (styles) => styles, hairlineWidth: 1 }, Platform: { OS: 'ios' },
+    StyleSheet: { create: (styles) => styles, flatten: (styles) => Object.assign({}, ...[styles].flat(Infinity)), hairlineWidth: 1 }, Platform: { OS: 'ios' },
     Alert: { alert: (title, body) => { calls.alerts.push({ title, body }); } }, AppState: appState,
     ActionSheetIOS: { showActionSheetWithOptions: (options, callback) => { calls.attachMenu = { ...options, callback }; } }, useColorScheme: () => 'light',
     Animated: { View: 'AnimatedView', Value: class {}, timing() {}, sequence() {}, loop: () => ({ start() {}, stop() {} }) },
@@ -121,6 +121,26 @@ function fixture({ replyWait, failSend = false, nativeRecording = true, captured
     async type(text) { await act(async () => { this.input().props.onChangeText(text); }); },
   };
 }
+
+test('Geist preserves field props and uses the loaded face for the requested weight', async () => {
+  const { GeistReady, TextInput } = fixture().load('src/typography.tsx');
+  const style = [{ fontSize: 16 }, { fontWeight: '600' }];
+  const onChangeText = () => {};
+  const ref = React.createRef();
+  const field = React.createElement(TextInput, { ref, style, onChangeText });
+  const nativeInput = { focus() {} };
+  let tree;
+  await act(async () => { tree = create(field, { createNodeMock: () => nativeInput }); });
+  assert.equal(tree.root.findByType('TextInput').props.style, style);
+  await act(async () => { tree.update(React.createElement(GeistReady.Provider, { value: true }, field)); });
+  const props = tree.root.findByType('TextInput').props;
+  assert.equal(props.style[0], style);
+  assert.equal(props.style[1].fontFamily, 'GeistSemibold');
+  assert.equal(props.style[1].fontWeight, 'normal');
+  assert.equal(props.onChangeText, onChangeText);
+  assert.equal(ref.current, nativeInput);
+  await act(async () => tree.unmount());
+});
 
 test('a sent saved reply stays empty after handing back and taking over the case', async () => {
   const f = fixture();

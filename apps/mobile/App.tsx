@@ -7,9 +7,13 @@ import {
   Pressable,
   StatusBar,
   StyleSheet,
-  Text,
   View,
 } from "react-native";
+import { GeistReady, Text } from "./src/typography";
+import { useFonts } from "expo-font";
+import { Geist_400Regular } from "@expo-google-fonts/geist/400Regular";
+import { Geist_600SemiBold } from "@expo-google-fonts/geist/600SemiBold";
+import { Geist_700Bold } from "@expo-google-fonts/geist/700Bold";
 import {
   SafeAreaProvider,
   SafeAreaView,
@@ -52,9 +56,17 @@ function hideDevelopmentSplash() {
 }
 
 export default function App() {
+  const [fontsLoaded] = useFonts({
+    GeistRegular: Geist_400Regular,
+    GeistSemibold: Geist_600SemiBold,
+    GeistBold: Geist_700Bold,
+  });
+
   return (
     <SafeAreaProvider>
-      <InboxApp />
+      <GeistReady.Provider value={fontsLoaded}>
+        <InboxApp />
+      </GeistReady.Provider>
     </SafeAreaProvider>
   );
 }
@@ -379,52 +391,29 @@ function InboxApp() {
           )}
           {screen.name === "workspace" && <WorkspaceScreen server={server} session={session} onBack={() => setScreen({ name: "list" })} onSessionExpired={expireSession} />}
           {screen.name !== "chat" && (
-            <View
-              style={{
-                flexDirection: "row",
-                backgroundColor: colors.surface,
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: colors.line,
-                paddingBottom: insets.bottom,
-              }}
-            >
-              {(["list", "contacts", "workspace"] as const).map((name) => (
-                <Pressable
-                  key={name}
-                  onPress={() => setScreen({ name })}
-                  style={{
-                    flex: 1,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 3,
-                    minHeight: 56,
-                  }}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: screen.name === name }}
-                  testID={`navigation-${name}`}
-                >
-                  <Ionicons
-                    name={
-                      name === "list" ? "chatbubbles-outline" : name === "contacts" ? "people-outline" : "grid-outline"
-                    }
-                    size={22}
-                    color={
-                      screen.name === name
-                        ? readableBrand(session.branding.brand_color, isDark)
-                        : colors.muted
-                    }
-                  />
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      fontWeight: "600",
-                      color: screen.name === name ? colors.ink : colors.muted,
-                    }}
+            <View style={[styles.navTabs, { backgroundColor: colors.surface, borderTopColor: colors.line, paddingBottom: insets.bottom }]}>
+              {([
+                { name: "list", icon: "chatbubbles-outline", label: s.inbox.title },
+                { name: "contacts", icon: "people-outline", label: s.inbox.contacts },
+                { name: "workspace", icon: "grid-outline", label: w.title },
+              ] as const).map(({ name, icon, label }) => {
+                const selected = screen.name === name;
+                const brand = readableBrand(session.branding.brand_color, isDark);
+                return (
+                  <Pressable
+                    key={name}
+                    onPress={() => setScreen({ name })}
+                    style={({ pressed }) => [styles.navTab, pressed && { backgroundColor: colors.pressed }]}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    testID={`navigation-${name}`}
                   >
-                    {name === "list" ? s.inbox.title : name === "contacts" ? s.inbox.contacts : w.title}
-                  </Text>
-                </Pressable>
-              ))}
+                    {selected && <View style={[styles.navIndicator, { backgroundColor: brand }]} />}
+                    <Ionicons name={icon} size={20} color={selected ? colors.ink : colors.muted} />
+                    <Text style={[styles.navLabel, { color: selected ? colors.ink : colors.muted }]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
             </View>
           )}
           {screen.name === "chat" && (
@@ -450,6 +439,10 @@ function InboxApp() {
 }
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  navTabs: { flexDirection: "row", borderTopWidth: StyleSheet.hairlineWidth },
+  navTab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 4, minHeight: 60 },
+  navIndicator: { position: "absolute", top: 0, width: 26, height: 2, borderRadius: 1 },
+  navLabel: { fontSize: 11, fontWeight: "600" },
   center: {
     flex: 1,
     alignItems: "center",

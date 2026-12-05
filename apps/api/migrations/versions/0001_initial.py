@@ -1,4 +1,4 @@
-"""Esquema inicial de OpenLivery.
+"""Esquema inicial de Nauvix.
 
 Revision ID: 0001_initial
 Revises:

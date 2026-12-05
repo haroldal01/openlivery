@@ -20,10 +20,10 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  Text,
-  TextInput,
   View,
+  type TextInput as NativeTextInput,
 } from "react-native";
+import { Text, TextInput } from "../typography";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
@@ -124,7 +124,7 @@ export function Composer({ draftKey, brand, busy, channel = "widget", capabiliti
   const stoppingRef = useRef(false);
   const changingPause = useRef(false);
   const [stopping, setStopping] = useState(false);
-  const input = useRef<TextInput>(null);
+  const input = useRef<NativeTextInput>(null);
   const [draft, setDraft] = useState(() => sessionDrafts.get(draftKey)?.text || "");
 
   useEffect(() => {

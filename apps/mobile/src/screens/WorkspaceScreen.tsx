@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl,
-  ScrollView, StyleSheet, Switch, Text, TextInput, View,
+  ScrollView, StyleSheet, Switch, View,
 } from "react-native";
+import { Text, TextInput } from "../typography";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {

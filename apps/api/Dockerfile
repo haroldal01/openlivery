@@ -12,8 +12,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-RUN groupadd --gid 10001 openlivery \
-    && useradd --uid 10001 --gid openlivery --create-home openlivery
+RUN groupadd --gid 10001 nauvix \
+    && useradd --uid 10001 --gid nauvix --create-home nauvix
 
 WORKDIR /app/backend
 
@@ -27,9 +27,9 @@ COPY app ./app
 COPY tests ./tests
 
 RUN mkdir -p /app/backend/storage \
-    && chown -R openlivery:openlivery /app
+    && chown -R nauvix:nauvix /app
 
-USER openlivery
+USER nauvix
 
 EXPOSE 8000
 

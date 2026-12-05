@@ -160,7 +160,7 @@ export default (): ExpoConfig => {
         image: "./assets/splash-icon.png",
         imageWidth: 180,
         backgroundColor: "#ffffff",
-        dark: { backgroundColor: "#111827" },
+        dark: { image: "./assets/splash-icon-dark.png", backgroundColor: "#0a0a0a" },
       }],
       // iOS refuses to show a permission prompt without a reason string, and
       // rejects a build that asks for these without one.

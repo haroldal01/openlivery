@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, Images, Inbox as InboxIcon, LoaderCircle, Search, UserRound } from "lucide-react";
 import { PageHead } from "@/components/ui";
@@ -44,6 +45,11 @@ export default function InboxPage() {
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [listFailed, setListFailed] = useState(false);
+  const [hasOtherFolder, setHasOtherFolder] = useState(false);
+  const listRequest = useRef<AbortController | null>(null);
+  const inboxList = useRef<HTMLElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
   const [mediaOpen, setMediaOpen] = useState(false);
   // Read-only unless the deployment says this conversation may be operated from here (lib/extensions/inbox).
   const operable = inboxExtensions.useCanOperate(selected);
@@ -55,7 +61,19 @@ export default function InboxPage() {
   // The agent list follows the client; a pick outside the client is dropped.
   const clientAgents = clientId ? agents.filter((a) => a.client_id === clientId) : agents;
   function chooseClient(next: string) { setClientId(next); if (next && !agents.some((a) => a.id === agentId && a.client_id === next)) setAgentId(""); }
-  useEffect(() => { const id = setTimeout(() => setSearch(searchInput), 300); return () => clearTimeout(id); }, [searchInput]);
+  useEffect(() => { const id = setTimeout(() => setSearch(searchInput.trim()), 300); return () => clearTimeout(id); }, [searchInput]);
+  const hasFilters = Boolean(clientId || agentId || channel || tab !== "all" || search);
+  const otherFolder = folder === "open" ? "resolved" : "open";
+
+  function clearFilters() {
+    inboxList.current?.focus({ preventScroll: true });
+    setClientId("");
+    setAgentId("");
+    setChannel("");
+    setTab("all");
+    setSearchInput("");
+    setSearch("");
+  }
 
   const channelLabel = (value: string) => labelForChannel(value, t);
   const channelIcon = (value: string) => <ChannelIcon channel={value} />;
@@ -82,6 +100,10 @@ export default function InboxPage() {
   }
   const messagesRef = useRef<HTMLDivElement>(null);
   useEffect(() => { selectedIdRef.current = selected?.id ?? null; }, [selected]);
+  useEffect(() => {
+    const button = backButton.current;
+    if (selected?.id && button?.getClientRects().length) button.focus();
+  }, [selected?.id]);
   const wasNearBottomRef = useRef(true);
   useEffect(() => {
     const el = messagesRef.current;
@@ -97,16 +119,30 @@ export default function InboxPage() {
   }, [selected?.id, selected?.messages?.at(-1)?.id]);
 
   const loadFirst = useCallback(async (opts?: { silent?: boolean }) => {
-    if (!opts?.silent) setLoading(true);
-    try {
-      const rows = await api<ConversationInbox[]>(`/conversations/inbox?${buildParams(0)}`);
-      setItems(rows); setOffset(rows.length); setHasMore(rows.length === LIMIT);
-    } catch (err) {
-      if (!opts?.silent) toast.error(messageFrom(err));
-    } finally {
-      if (!opts?.silent) setLoading(false);
+    if (opts?.silent && listRequest.current) return;
+    listRequest.current?.abort();
+    const request = new AbortController();
+    listRequest.current = request;
+    if (!opts?.silent) {
+      setLoading(true);
+      setLoadingMore(false);
     }
-  }, [buildParams, toast]);
+    try {
+      const rows = await api<ConversationInbox[]>(`/conversations/inbox?${buildParams(0)}`, { signal: request.signal });
+      const otherRows = !rows.length && !hasFilters
+        ? await api<ConversationInbox[]>(`/conversations/inbox?status=${otherFolder}&limit=1`, { signal: request.signal })
+        : [];
+      if (request.signal.aborted) return;
+      setHasOtherFolder(otherRows.length > 0);
+      setListFailed(false);
+      setItems(rows); setOffset(rows.length); setHasMore(rows.length === LIMIT);
+    } catch {
+      if (!opts?.silent && !request.signal.aborted) setListFailed(true);
+    } finally {
+      if (listRequest.current === request) listRequest.current = null;
+      if (!opts?.silent && !request.signal.aborted) setLoading(false);
+    }
+  }, [buildParams, hasFilters, otherFolder]);
 
   // The thread was deleted elsewhere (another operator, a cleanup): close it
   // and drop the stale row instead of erroring or polling it forever.
@@ -138,7 +174,10 @@ export default function InboxPage() {
     }
   }, [closeGoneThread]);
 
-  useEffect(() => { loadFirst(); }, [loadFirst]);
+  useEffect(() => {
+    void loadFirst();
+    return () => listRequest.current?.abort();
+  }, [loadFirst]);
   // `/inbox/<conversation>` opens that thread; the open thread is kept there.
   useEffect(() => {
     const [wanted] = currentSections("/inbox");
@@ -158,12 +197,20 @@ export default function InboxPage() {
   }, [loadFirst, refreshSelected, offset]);
 
   async function loadMore() {
-    if (loadingMore || !hasMore) return;
+    if (loading || listFailed || !hasMore || listRequest.current) return;
+    const request = new AbortController();
+    listRequest.current = request;
     setLoadingMore(true);
     try {
-      const rows = await api<ConversationInbox[]>(`/conversations/inbox?${buildParams(offset)}`);
+      const rows = await api<ConversationInbox[]>(`/conversations/inbox?${buildParams(offset)}`, { signal: request.signal });
+      if (request.signal.aborted) return;
       setItems((prev) => [...prev, ...rows]); setOffset((o) => o + rows.length); setHasMore(rows.length === LIMIT);
-    } catch (err) { toast.error(messageFrom(err)); } finally { setLoadingMore(false); }
+    } catch (err) {
+      if (!request.signal.aborted) toast.error(messageFrom(err));
+    } finally {
+      if (listRequest.current === request) listRequest.current = null;
+      if (!request.signal.aborted) setLoadingMore(false);
+    }
   }
 
   function onScroll(event: React.UIEvent<HTMLElement>) {
@@ -238,8 +285,22 @@ export default function InboxPage() {
     ),
     [selected, attachmentUrl],
   );
+  const emptyTitle = listFailed ? t("inbox.loadFailed")
+    : hasFilters ? t("inbox.noMatches")
+    : hasOtherFolder ? t(folder === "open" ? "inbox.noOpen" : "inbox.noResolved")
+    : t("inbox.noConversationsYet");
+  const emptyDescription = listFailed ? undefined
+    : hasFilters ? t("inbox.noMatchesHint")
+    : hasOtherFolder ? t("inbox.otherFolderHint")
+    : t("inbox.firstConversationHint");
 
-  return <div className="page">
+  function closeMobileThread() {
+    selectedIdRef.current = null;
+    setSelected(null);
+    requestAnimationFrame(() => inboxList.current?.focus());
+  }
+
+  return <div className="page inbox-page">
     <PageHead eyebrow={t("inbox.eyebrow")} title={t("inbox.title")} description={t("inbox.description")} />
 
     <div className="toolbar filters">
@@ -251,22 +312,22 @@ export default function InboxPage() {
     {/* On a phone the list and the thread take turns on screen (see the
         .has-thread rules); a desktop shows both side by side and ignores it. */}
     <div className={`inbox-layout${selected ? " has-thread" : ""}`}>
-      <aside className="inbox-list" onScroll={onScroll}>
-        <div className="inbox-search"><Search size={16} /><input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder={t("inbox.searchPlaceholder")} /></div>
-        <div className="segmented inbox-folders" role="tablist" aria-label={`${t("inbox.folderOpen")} / ${t("inbox.folderResolved")}`}>
-          <button role="tab" aria-selected={folder === "open"} className={folder === "open" ? "active" : ""} onClick={() => switchFolder("open")}><InboxIcon size={14} /> {t("inbox.folderOpen")}</button>
-          <button role="tab" aria-selected={folder === "resolved"} className={folder === "resolved" ? "active" : ""} onClick={() => switchFolder("resolved")}><CheckCircle2 size={14} /> {t("inbox.folderResolved")}</button>
+      <aside ref={inboxList} className="inbox-list" aria-label={t("inbox.listLabel")} aria-busy={loading} tabIndex={-1} onScroll={onScroll}>
+        <div className="inbox-search"><Search size={16} aria-hidden="true" /><input type="search" aria-label={t("inbox.searchLabel")} value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder={t("inbox.searchPlaceholder")} /></div>
+        <div className="segmented inbox-folders" role="group" aria-label={t("inbox.folderLabel")}>
+          <button type="button" aria-pressed={folder === "open"} className={folder === "open" ? "active" : ""} onClick={() => switchFolder("open")}><InboxIcon size={14} /> {t("inbox.folderOpen")}</button>
+          <button type="button" aria-pressed={folder === "resolved"} className={folder === "resolved" ? "active" : ""} onClick={() => switchFolder("resolved")}><CheckCircle2 size={14} /> {t("inbox.folderResolved")}</button>
         </div>
         {folder === "open" && <div className="inbox-tabs">
-          <button className={tab === "all" ? "active" : ""} onClick={() => setTab("all")}>{t("inbox.tabAll")}</button>
-          <button className={tab === "unread" ? "active" : ""} onClick={() => setTab("unread")}>{t("inbox.tabUnread")}</button>
-          <button className={tab === "human" ? "active" : ""} onClick={() => setTab("human")}>{t("inbox.statusHuman")}</button>
-          <button className={tab === "ai" ? "active" : ""} onClick={() => setTab("ai")}>{t("inbox.statusAi")}</button>
+          <button type="button" aria-pressed={tab === "all"} className={tab === "all" ? "active" : ""} onClick={() => setTab("all")}>{t("inbox.tabAll")}</button>
+          <button type="button" aria-pressed={tab === "unread"} className={tab === "unread" ? "active" : ""} onClick={() => setTab("unread")}>{t("inbox.tabUnread")}</button>
+          <button type="button" aria-pressed={tab === "human"} className={tab === "human" ? "active" : ""} onClick={() => setTab("human")}>{t("inbox.statusHuman")}</button>
+          <button type="button" aria-pressed={tab === "ai"} className={tab === "ai" ? "active" : ""} onClick={() => setTab("ai")}>{t("inbox.statusAi")}</button>
         </div>}
         {loading ? <ListRowsSkeleton rows={7} />
-          : items.length ? <>
+          : !listFailed && items.length ? <>
             {items.map((item) => (
-              <button key={item.id} className={`inbox-row ${selected?.id === item.id ? "active" : ""} ${item.unread ? "unread" : ""}`} onClick={() => choose(item.id)}>
+              <button key={item.id} type="button" className={`inbox-row ${selected?.id === item.id ? "active" : ""} ${item.unread ? "unread" : ""}`} aria-current={selected?.id === item.id ? true : undefined} onClick={() => choose(item.id)}>
                 <span className="inbox-avatar">
                   <span className="entity-avatar tiny"><UserRound size={15} /></span>
                   <span className={`channel-badge ${item.channel}`} title={channelLabel(item.channel)}>{channelIcon(item.channel)}</span>
@@ -280,15 +341,21 @@ export default function InboxPage() {
               </button>
             ))}
             {loadingMore && <div className="no-conversations"><LoaderCircle className="spin" size={15} /></div>}
-          </> : <div className="no-conversations">{t("inbox.empty")}</div>}
+          </> : <div className="inbox-list-empty">
+            <div role="status"><h2>{emptyTitle}</h2>{emptyDescription && <p>{emptyDescription}</p>}</div>
+            {listFailed ? <button type="button" className="button secondary" onClick={() => { inboxList.current?.focus(); void loadFirst(); }}>{t("auth.retryStatus")}</button>
+              : hasFilters ? <button type="button" className="button secondary" onClick={clearFilters}>{t("inbox.clearFilters")}</button>
+              : hasOtherFolder ? <button type="button" className="button secondary" onClick={() => { inboxList.current?.focus(); switchFolder(otherFolder); }}>{t(folder === "open" ? "inbox.viewResolved" : "inbox.viewOpen")}</button>
+              : <Link href="/agents" className="button secondary">{t("inbox.viewAgents")}</Link>}
+          </div>}
       </aside>
 
       <section className={`inbox-thread${operable ? " drop-target" : ""}`} {...(operable ? dropProps : {})}>
         {operable && overlay}
-        {!selected ? <div className="empty-state"><div className="empty-icon"><InboxIcon /></div><h3>{t("inbox.empty")}</h3><p>{t("inbox.selectPrompt")}</p></div>
+        {!selected ? <div className="empty-state inbox-thread-empty"><div className="empty-icon"><InboxIcon aria-hidden="true" /></div><h2>{t("inbox.threadPreview")}</h2><p>{t("inbox.selectPrompt")}</p></div>
           : <>
             <header>
-              <button type="button" className="icon-button inbox-back" onClick={() => { selectedIdRef.current = null; setSelected(null); }} aria-label={t("common.back")} title={t("common.back")}><ArrowLeft size={16} /></button>
+              <button ref={backButton} type="button" className="icon-button inbox-back" onClick={closeMobileThread} aria-label={t("common.back")} title={t("common.back")}><ArrowLeft size={16} /></button>
               <div><strong>{selected.contact_name || selected.title}</strong><small>{channelLabel(selected.channel)}{selected.account_label && <> <span className="account-badge" title={selected.account_label}>{selected.account_label}</span></>}</small></div>
               <div className="thread-actions">
                 {!operable && <span className={`mini-badge ${selected.mode}`}>{selected.mode === "human" ? t("inbox.statusHuman") : t("inbox.statusAi")}</span>}
