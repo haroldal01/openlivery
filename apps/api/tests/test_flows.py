@@ -97,9 +97,12 @@ def test_register_login_logout_and_me(client: TestClient):
     assert created.json()["agency"]["name"] == "North Studio"
     assert client.get("/api/auth/me").status_code == 200
 
+    previous_token = client.cookies["access_token"]
     assert client.post("/api/auth/logout").status_code == 204
     assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/auth/me", headers={"Cookie": f"access_token={previous_token}"}).status_code == 401
     assert client.post("/api/auth/login", json={"email": payload["email"], "password": payload["password"]}).status_code == 200
+    assert client.get("/api/auth/me").status_code == 200
 
 
 def test_single_agency_instance_closes_registration(client: TestClient):
@@ -129,7 +132,7 @@ def test_provider_key_is_stored_masked(authenticated_client: TestClient):
     saved = authenticated_client.put("/api/providers/openrouter", json={"api_key": "sk-super-secret-key"})
     assert saved.status_code == 200
     assert saved.json()["configured"] is True
-    assert saved.json()["api_key_masked"] != "sk-super-secret-key"
+    assert saved.json()["api_key_masked"] == "••••••••"
     assert "encrypted_api_key" not in saved.json()
 
     listed = authenticated_client.get("/api/providers").json()

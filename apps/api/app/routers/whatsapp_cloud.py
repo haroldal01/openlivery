@@ -16,6 +16,12 @@ from ..services.whatsapp_cloud import verify_phone_number
 router = APIRouter(prefix="/whatsapp-cloud", tags=["WhatsApp Cloud"])
 
 
+def agency_channels_admin(user: User = Depends(get_current_user)):
+    if user.role != "admin":
+        raise HTTPException(403, "Your role cannot manage channels")
+    return user
+
+
 def _channel_for_user(db: Session, user: User, ref: uuid.UUID) -> WhatsAppCloudChannel:
     """``ref`` is a channel id, or a client id for that client's first number
     (the shape these routes had while a client could only have one)."""
@@ -69,6 +75,11 @@ def _public_channel(channel: WhatsAppCloudChannel) -> dict:
         "provider": channel.provider,
         "kapso_setup_link_id": channel.kapso_setup_link_id,
         "kapso_webhook_id": channel.kapso_webhook_id,
+        "kapso_setup_expires_at": channel.kapso_setup_expires_at,
+        "kapso_setup_expired": bool(channel.kapso_setup_expires_at and channel.kapso_setup_expires_at <= now_utc()),
+        "kapso_connection_type": channel.kapso_connection_type,
+        "kapso_issue": channel.kapso_issue,
+        "kapso_delivery_at": channel.kapso_delivery_at,
         "kapso_funding": (channel.coexistence_sync or {}).get("kapso_funding", {}),
         "phone_number": channel.phone_number,
         "display_name": channel.display_name,
@@ -82,7 +93,7 @@ def _public_channel(channel: WhatsAppCloudChannel) -> dict:
         "has_access_token": bool(channel.encrypted_access_token),
         "has_app_secret": bool(channel.encrypted_app_secret),
         "webhook_url": webhook_url,
-        "webhook_verify_token": channel.webhook_verify_token,
+        "webhook_verify_token": channel.webhook_verify_token if channel.provider != "kapso" else "",
         "last_error": channel.last_error,
         "is_enabled": channel.is_enabled,
         "last_connected_at": channel.last_connected_at,
@@ -146,7 +157,7 @@ def _apply_update(db: Session, user: User, channel: WhatsAppCloudChannel, payloa
     channel.updated_at = now_utc()
 
 
-@router.post("/clients/{client_id}/channels", response_model=WhatsAppCloudChannelOut, status_code=201)
+@router.post("/clients/{client_id}/channels", response_model=WhatsAppCloudChannelOut, status_code=201, dependencies=[Depends(agency_channels_admin)])
 def create_channel(
     client_id: uuid.UUID,
     payload: WhatsAppCloudChannelUpdate,
@@ -170,7 +181,7 @@ def get_channel(ref: uuid.UUID, db: Session = Depends(get_db), user: User = Depe
     return _public_channel(_channel_for_user(db, user, ref))
 
 
-@router.post("/channels/{ref}/refresh", response_model=WhatsAppCloudChannelOut)
+@router.post("/channels/{ref}/refresh", response_model=WhatsAppCloudChannelOut, dependencies=[Depends(agency_channels_admin)])
 async def refresh_channel(ref: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     from ..services.whatsapp_coexistence import refresh_connection
 
@@ -184,7 +195,7 @@ async def refresh_channel(ref: uuid.UUID, db: Session = Depends(get_db), user: U
     return _public_channel(channel)
 
 
-@router.put("/channels/{ref}", response_model=WhatsAppCloudChannelOut)
+@router.put("/channels/{ref}", response_model=WhatsAppCloudChannelOut, dependencies=[Depends(agency_channels_admin)])
 def configure_channel(
     ref: uuid.UUID,
     payload: WhatsAppCloudChannelUpdate,
@@ -213,7 +224,7 @@ def configure_channel(
     return _public_channel(channel)
 
 
-@router.delete("/channels/{channel_id}", status_code=204)
+@router.delete("/channels/{channel_id}", status_code=204, dependencies=[Depends(agency_channels_admin)])
 def remove_channel(channel_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Remove a number. Its conversations stay as history."""
     channel = db.scalar(
@@ -227,7 +238,7 @@ def remove_channel(channel_id: uuid.UUID, db: Session = Depends(get_db), user: U
     db.commit()
 
 
-@router.post("/channels/{ref}/connect", response_model=WhatsAppCloudChannelOut)
+@router.post("/channels/{ref}/connect", response_model=WhatsAppCloudChannelOut, dependencies=[Depends(agency_channels_admin)])
 async def connect_channel(ref: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     channel = _channel_for_user(db, user, ref)
     if channel.provider == "kapso":
@@ -264,7 +275,7 @@ async def connect_channel(ref: uuid.UUID, db: Session = Depends(get_db), user: U
     return _public_channel(channel)
 
 
-@router.post("/channels/{ref}/disconnect", response_model=WhatsAppCloudChannelOut)
+@router.post("/channels/{ref}/disconnect", response_model=WhatsAppCloudChannelOut, dependencies=[Depends(agency_channels_admin)])
 def disconnect_channel(ref: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     channel = _channel_for_user(db, user, ref)
     if channel.coexistence:

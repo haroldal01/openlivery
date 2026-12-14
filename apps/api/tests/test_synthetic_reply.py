@@ -4,6 +4,8 @@ model; the transport retries it once and logs what the router said."""
 import asyncio
 import logging
 
+import httpx
+
 from app.services import ai as ai_service
 
 
@@ -27,7 +29,10 @@ def test_synthetic_reply_is_the_canned_text_without_usage():
 
 
 def test_transport_retries_once_and_logs(monkeypatch, caplog):
-    answers = [_reply("I'm sorry, but I cannot assist with that request.", 0), _reply("Perfecto, el martes a las 5 está libre.", 40)]
+    credential = "fake-provider-key"
+    rejected = _reply(f"Rejected credential {credential}", 0)
+    rejected["error"] = {"message": f"Rejected credential {credential}"}
+    answers = [rejected, _reply("Perfecto, el martes a las 5 está libre.", 40)]
     calls: list[dict] = []
 
     async def fake_post(url, headers, payload, sampling):
@@ -40,6 +45,22 @@ def test_transport_retries_once_and_logs(monkeypatch, caplog):
     assert data["choices"][0]["message"]["content"].startswith("Perfecto")
     assert len(calls) == 2 and calls[0] == calls[1]
     assert "Synthetic completion (attempt 1)" in caplog.text and "finish_reason=stop" in caplog.text
+    assert credential not in caplog.text
+
+
+def test_provider_error_redacts_the_key(authenticated_client, monkeypatch):
+    credential = "fake-provider-key"
+    client_type = httpx.AsyncClient
+
+    def reject(request):
+        assert request.headers["Authorization"] == f"Bearer {credential}"
+        return httpx.Response(401, json={"error": {"message": f"Rejected credential {credential}"}})
+
+    monkeypatch.setattr(ai_service.httpx, "AsyncClient", lambda **options: client_type(transport=httpx.MockTransport(reject), **options))
+    response = authenticated_client.post("/api/providers/openrouter/validate", json={"api_key": credential})
+    assert response.status_code == 502
+    assert credential not in response.text
+    assert "Rejected credential [redacted]" in response.json()["detail"]
 
 
 def test_a_second_synthetic_reply_is_returned_as_is(monkeypatch):

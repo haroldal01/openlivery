@@ -72,6 +72,8 @@ async def send_channel_message(
             require_open_window(db, conversation)
         if not channel or not channel.encrypted_access_token or not channel.phone_number_id:
             raise HTTPException(status_code=409, detail="The WhatsApp API channel is not configured")
+        if channel.kapso_project_id and channel.client_id != conversation.client_id:
+            raise HTTPException(status_code=409, detail="The WhatsApp line belongs to another business")
         return await send_text(
             decrypt_secret(channel.encrypted_access_token),
             channel.phone_number_id,

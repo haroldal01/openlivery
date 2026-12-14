@@ -67,7 +67,7 @@ from ..schemas import (
     TeamOut,
     TeamUpsert,
 )
-from ..security import create_portal_token, decode_portal_token, verify_password
+from ..security import create_portal_token, decode_portal_token, revoke_session, verify_password
 from ..services import channel_accounts
 from ..services.capture import field_definitions
 from ..services.contacts import display_name, merge_contacts, normalize_phone, rename_conversations
@@ -114,21 +114,25 @@ def _public_client(db: Session, slug: str) -> Client:
     return client
 
 
-def _portal_client(
-    slug: str,
+def _portal_token(
     portal_access_token: str | None = Cookie(default=None),
     authorization: str | None = Header(default=None),
+) -> str | None:
+    # Native clients use a bearer credential instead of the browser's cookie.
+    if not portal_access_token and authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    return portal_access_token
+
+
+def _portal_session(token: str | None = Depends(_portal_token), db: Session = Depends(get_db)) -> dict | None:
+    return decode_portal_token(db, token)
+
+
+def _portal_client(
+    slug: str,
+    payload: dict | None = Depends(_portal_session),
     db: Session = Depends(get_db),
 ) -> Client:
-    # The browser portal carries the session in an httpOnly cookie. Native
-    # clients cannot rely on cookie persistence across restarts, so the same
-    # token is also accepted as a bearer credential.
-    token = portal_access_token
-    if not token and authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
-    if not token:
-        raise HTTPException(status_code=401, detail="Sign in to the portal")
-    payload = decode_portal_token(token)
     if not payload or payload.get("portal_slug") != slug:
         raise HTTPException(status_code=401, detail="The portal session expired")
     try:
@@ -151,8 +155,7 @@ def _portal_client(
 
 
 def _portal_user(
-    portal_access_token: str | None = Cookie(default=None),
-    authorization: str | None = Header(default=None),
+    payload: dict | None = Depends(_portal_session),
     db: Session = Depends(get_db),
 ) -> PortalUser | None:
     """The person behind the session, when the token names one.
@@ -161,10 +164,6 @@ def _portal_user(
     working for reading. Anything that needs to know who acted should depend on
     this and treat None as "the business itself".
     """
-    token = portal_access_token
-    if not token and authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
-    payload = decode_portal_token(token) if token else None
     raw_user = (payload or {}).get("pu")
     if not raw_user:
         return None
@@ -327,7 +326,8 @@ def portal_login(slug: str, payload: PortalLoginRequest, response: Response, db:
 
 
 @router.post("/{slug}/logout", status_code=status.HTTP_204_NO_CONTENT)
-def portal_logout(response: Response):
+def portal_logout(slug: str, response: Response, token: str | None = Depends(_portal_token), db: Session = Depends(get_db)):
+    revoke_session(db, token, portal_slug=slug)
     response.delete_cookie("portal_access_token", path="/")
 
 

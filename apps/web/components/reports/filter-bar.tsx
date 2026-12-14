@@ -4,7 +4,7 @@
 // row, the period among them, and a search box where the tab has one. Each
 // tab composes the same pieces, so the bar reads the same whichever is open.
 
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { CalendarDays } from "lucide-react";
 import { DateRangeModal, formatRange } from "@/components/reports/date-range-modal";
 import { useLanguage } from "@/lib/i18n";
@@ -17,10 +17,10 @@ export function ControlsRow({ children }: { children: ReactNode }) {
   return <div className="report-controls-row">{children}</div>;
 }
 
-export function FilterSelect({ label, value, onChange, children, wide = false }: {
-  label: string; value: string; onChange: (value: string) => void; children: ReactNode; wide?: boolean;
+export function FilterSelect({ label, value, onChange, children, wide = false, ref }: {
+  label: string; value: string; onChange: (value: string) => void; children: ReactNode; wide?: boolean; ref?: Ref<HTMLSelectElement>;
 }) {
-  return <select className={`report-select${value ? " active" : ""}${wide ? " wide" : ""}`} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+  return <select ref={ref} className={`report-select${value ? " active" : ""}${wide ? " wide" : ""}`} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
     {children}
   </select>;
 }
@@ -39,16 +39,31 @@ export function PeriodControl({ value, presets, onChange, custom, onCustom, max 
   const { t, lang } = useLanguage();
   const locale = lang === "es" ? "es" : "en";
   const [open, setOpen] = useState(false);
+  const period = useRef<HTMLSelectElement>(null);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (open || !restoreFocus.current) return;
+    // The backdrop closes on mousedown, before the browser's default focus change.
+    const frame = requestAnimationFrame(() => {
+      restoreFocus.current = false;
+      period.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+  function closeCalendar() {
+    restoreFocus.current = true;
+    setOpen(false);
+  }
   return <>
-    <FilterSelect label={t("reports.explorer.period")} value={value} onChange={(v) => { if (v === "custom") setOpen(true); else onChange(v); }}>
+    <FilterSelect ref={period} label={t("reports.explorer.period")} value={value} onChange={(v) => { if (v === "custom") setOpen(true); else onChange(v); }}>
       {presets.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
       <option value="custom">{t("reports.filters.custom")}</option>
     </FilterSelect>
     {value === "custom" && <button type="button" className="period-custom" onClick={() => setOpen(true)}>
       <CalendarDays size={15} /> {formatRange(custom.from, custom.to, locale, t("reports.filters.to"))}
     </button>}
-    <DateRangeModal open={open} from={custom.from} to={custom.to} max={max} onClose={() => setOpen(false)}
-      onApply={(from, to) => { onCustom(from, to); onChange("custom"); setOpen(false); }} />
+    <DateRangeModal open={open} from={custom.from} to={custom.to} max={max} onClose={closeCalendar}
+      onApply={(from, to) => { onCustom(from, to); onChange("custom"); closeCalendar(); }} />
   </>;
 }
 

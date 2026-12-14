@@ -157,7 +157,7 @@ def _bearer(authorization: str | None) -> str:
 
 def _resolve(db: Session, authorization: str | None) -> tuple[Client, Agency, PortalUser | None, str]:
     token = _bearer(authorization)
-    payload = decode_portal_token(token) if token else None
+    payload = decode_portal_token(db, token)
     if not payload:
         raise HTTPException(status_code=401, detail="The session expired")
     try:

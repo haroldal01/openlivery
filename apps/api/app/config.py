@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     kapso_api_key: str = ""
     kapso_base_url: str = "https://api.kapso.ai"
     kapso_webhook_secret: str = ""
+    kapso_project_id: str = ""
+    kapso_project_webhook_secret: str = ""
     # Speech-to-text models offered for the audio capability. OpenRouter serves
     # them through its audio endpoint but lists them nowhere its API exposes,
     # so the offer is declared here; every other model is read live.

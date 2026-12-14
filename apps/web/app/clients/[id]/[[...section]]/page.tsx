@@ -2,10 +2,9 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Bot, Copy, ExternalLink, FileText, Globe2, ImagePlus, ListChecks, LoaderCircle, MessageCircle, Pencil, QrCode, Radio, Save, Settings2, ShieldAlert, ShieldCheck, Tag, Trash2, UserCheck, UserRound, Users, UserX, Webhook } from "lucide-react";
+import { useParams, usePathname, useRouter } from "next/navigation";
+import { ArrowLeft, ArrowRight, Bot, Copy, ExternalLink, Globe2, ImagePlus, ListChecks, LoaderCircle, MessageCircle, Pencil, QrCode, Radio, Save, Settings2, ShieldAlert, ShieldCheck, Trash2, UserCheck, UserRound, UserX } from "lucide-react";
 import { Alert, EmptyState, Modal, StatusBadge } from "@/components/ui";
-import { SectionTabs } from "@/components/section-tabs";
 import { IndustryPicker, isBusinessComplete, type IndustryValue } from "@/components/industry-picker";
 import { AiHint } from "@/components/ai-hint";
 import { Combobox } from "@/components/combobox";
@@ -18,25 +17,26 @@ import { TemplateWebhooksView } from "@/components/template-webhooks";
 import { FormSkeleton, ListRowsSkeleton } from "@/components/skeleton";
 import { useToast } from "@/components/toast";
 import { PasswordInput } from "@/components/password-input";
-import { accountName, ChannelIcon } from "@/lib/channels";
+import { accountName, ChannelIcon, whatsappCloudState, whatsappCloudStatusLabel, whatsappCloudSummary } from "@/lib/channels";
 import { CrmWorkspace } from "@/components/crm-workspace";
 import { WhatsAppCloudSetup } from "@/components/channels/whatsapp-cloud";
 import { WhatsAppSetup } from "@/components/channels/whatsapp";
 import { WebChatSetup } from "@/components/channels/webchat";
 import { SocialChannelSetup } from "@/components/channels/social";
 import { api, ApiError, messageFrom } from "@/lib/api";
-import { currentSections, showSections } from "@/lib/section-path";
+import { showSections } from "@/lib/section-path";
 import { useLanguage, useT } from "@/lib/i18n";
 import { businessLabel, useIndustries } from "@/lib/industries";
-import type { Client, ClientDomain, PortalRole, PortalUser, SocialChannel, WhatsAppChannel, WhatsAppCloudChannel, WidgetChannel } from "@/types";
+import type { Client, ClientDomain, PortalRole, PortalUser, SocialChannel, User, WhatsAppChannel, WhatsAppCloudChannel, WidgetChannel } from "@/types";
 
 type Tab = "crm" | "details" | "agents" | "channels" | "teams" | "tags" | "fields" | "templates" | "webhooks" | "portal";
-const TABS: Tab[] = ["details", "crm", "agents", "channels", "teams", "tags", "fields", "templates", "webhooks", "portal"];
+const SETTINGS_TABS = ["details", "teams", "tags", "fields", "templates", "webhooks", "portal"] as const;
+const TABS: readonly Tab[] = ["crm", "agents", "channels", ...SETTINGS_TABS];
 type ChannelKey = "whatsapp_cloud" | "whatsapp" | "webchat" | "instagram" | "messenger";
 /** A channel's setup view, named in the address as `/channels/<kind>`. */
 type ChannelKind = "whatsapp-cloud" | "whatsapp" | "webchat" | "instagram" | "messenger";
 const CHANNEL_KINDS: ChannelKind[] = ["whatsapp-cloud", "whatsapp", "webchat", "instagram", "messenger"];
-type ChannelState = "loading" | "off" | "pending" | "connected" | "disconnected";
+type ChannelState = "loading" | "off" | "pending" | "connected" | "blocked" | "disconnected";
 type ChannelStatus = { state: ChannelState; detail?: string };
 
 function socialState(channel: SocialChannel | null): ChannelStatus {
@@ -49,7 +49,7 @@ function socialState(channel: SocialChannel | null): ChannelStatus {
 function manyState<T>(items: T[], stateOf: (item: T) => ChannelState, detailOf: (item: T) => string, nameOf: (item: T, n: number) => string, summary: string): ChannelStatus {
   if (!items.length) return { state: "off" };
   const states = items.map(stateOf);
-  const state: ChannelState = states.includes("connected") ? "connected" : states.includes("pending") ? "pending" : "disconnected";
+  const state: ChannelState = states.includes("blocked") ? "blocked" : states.includes("connected") ? "connected" : states.includes("pending") ? "pending" : "disconnected";
   if (items.length === 1) return { state, detail: detailOf(items[0]) };
   const names = items.map((item, index) => nameOf(item, index + 1));
   return { state, detail: items.length <= 3 ? names.join(" \u00b7 ") : summary };
@@ -71,32 +71,25 @@ export default function ClientDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const catalog = useIndustries();
+  const [canManageChannels, setCanManageChannels] = useState(false);
+  useEffect(() => { void api<User>("/auth/me").then((user) => setCanManageChannels(user.role === "admin")).catch(() => undefined); }, []);
   const [client, setClient] = useState<Client | null>(null);
   const [domain, setDomain] = useState<ClientDomain | null>(null);
   const [business, setBusiness] = useState<IndustryValue>({ industry: "", businessType: "", custom: "" });
   const [timezone, setTimezone] = useState("UTC");
-  const [tab, setTab] = useState<Tab>("details");
-  // The open tab, and under it the open channel (`/channels/whatsapp-cloud`),
-  // ride in the address, so a reload or a
-  // return from a provider's authorization lands where it left. `?tab=` is
-  // the older spelling and still lands, rewritten to the path.
-  const [channelKind, setChannelKind] = useState<ChannelKind | null>(null);
   const base = `/clients/${id}`;
+  const pathname = usePathname();
+  const [, first, second] = pathname.slice(base.length).split("/");
+  const tab = TABS.find((item) => item === first) ?? "crm";
+  const channelKind = tab === "channels" ? CHANNEL_KINDS.find((kind) => kind === second) : undefined;
   useEffect(() => {
-    const [first, second] = currentSections(base);
-    const asked = first || new URLSearchParams(window.location.search).get("tab");
-    const wanted = asked && (TABS as string[]).includes(asked) ? asked as Tab : "details";
-    setTab(wanted);
-    if (wanted === "channels" && second && (CHANNEL_KINDS as string[]).includes(second)) setChannelKind(second as ChannelKind);
-    // The bare client address names its first tab, like every other one.
-    if (!first) showSections(base, [wanted]);
-  }, [base]);
-  const changeTab = (next: Tab) => {
-    setTab(next);
-    if (next !== "channels") setChannelKind(null);
-    showSections(base, [next]);
-  };
-  const openChannel = (kind: ChannelKind) => { setChannelKind(kind); showSections(base, ["channels", kind]); };
+    if (first) return;
+    const params = new URLSearchParams(window.location.search);
+    const legacyTab = params.get("tab");
+    params.delete("tab");
+    showSections(base, [TABS.find((item) => item === legacyTab) ?? "crm"], params.size ? `?${params}` : "");
+  }, [base, first]);
+  const openChannel = (kind: ChannelKind) => showSections(base, ["channels", kind]);
   const [busy, setBusy] = useState(false);
   const [logoVersion, setLogoVersion] = useState(0);
   const logoRef = useRef<HTMLInputElement>(null);
@@ -105,8 +98,9 @@ export default function ClientDetailPage() {
   // One card per channel kind. A client may have several accounts on a kind:
   // the card is connected when any of them is, and its detail names them.
   const [channelStates, setChannelStates] = useState<Record<ChannelKey, ChannelStatus> | null>(null);
-  const [statesVersion, setStatesVersion] = useState(0);
   useEffect(() => {
+    if (tab !== "channels" || channelKind) return;
+    let current = true;
     const missing = (err: unknown) => { if (err instanceof ApiError && err.status === 404) return null; throw err; };
     Promise.all([
       api<WhatsAppCloudChannel[]>(`/whatsapp-cloud/clients/${id}/channels`),
@@ -114,16 +108,20 @@ export default function ClientDetailPage() {
       api<WidgetChannel>(`/webchat/channels/${id}`).catch(missing),
       api<SocialChannel[]>(`/social/instagram/clients/${id}/channels`),
       api<SocialChannel[]>(`/social/messenger/clients/${id}/channels`),
-    ]).then(([cloud, qr, widget, instagram, messenger]) => setChannelStates({
-      whatsapp_cloud: manyState(cloud, (item) => item.status === "connected" ? "connected" : "disconnected", (item) => item.phone_number || item.display_name || "", (item, n) => accountName(item, t("clients.whatsappCloud.numberFallback", { n })), t("clients.detail.channelNumbers", { count: cloud.length, connected: cloud.filter((item) => item.status === "connected").length })),
-      whatsapp: manyState(qr, (item) => item.status === "connected" ? "connected" : item.status === "qr" || item.status === "connecting" || item.status === "reconnecting" ? "pending" : "disconnected", (item) => item.phone_number || "", (item, n) => accountName(item, t("clients.whatsapp.lineFallback", { n })), t("clients.detail.channelNumbers", { count: qr.length, connected: qr.filter((item) => item.status === "connected").length })),
-      webchat: widget ? { state: widget.is_enabled ? "connected" : "disconnected" } : { state: "off" },
-      instagram: manyState(instagram, (item) => socialState(item).state, (item) => socialState(item).detail || "", (item, n) => accountName(item, t("social.accountFallback", { n })), t("clients.detail.channelAccounts", { count: instagram.length, connected: instagram.filter((item) => socialState(item).state === "connected").length })),
-      messenger: manyState(messenger, (item) => socialState(item).state, (item) => socialState(item).detail || "", (item, n) => accountName(item, t("social.accountFallback", { n })), t("clients.detail.channelAccounts", { count: messenger.length, connected: messenger.filter((item) => socialState(item).state === "connected").length })),
-    })).catch(() => {});
-  }, [id, t, statesVersion]);
+    ]).then(([cloud, qr, widget, instagram, messenger]) => {
+      if (!current) return;
+      setChannelStates({
+        whatsapp_cloud: manyState(cloud, whatsappCloudState, (item) => item.phone_number || item.display_name || "", (item, n) => accountName(item, t("clients.whatsappCloud.numberFallback", { n })), whatsappCloudSummary(cloud, t)),
+        whatsapp: manyState(qr, (item) => item.status === "connected" ? "connected" : item.status === "qr" || item.status === "connecting" || item.status === "reconnecting" ? "pending" : "disconnected", (item) => item.phone_number || "", (item, n) => accountName(item, t("clients.whatsapp.lineFallback", { n })), t("clients.detail.channelNumbers", { count: qr.length, connected: qr.filter((item) => item.status === "connected").length })),
+        webchat: widget ? { state: widget.is_enabled ? "connected" : "disconnected" } : { state: "off" },
+        instagram: manyState(instagram, (item) => socialState(item).state, (item) => socialState(item).detail || "", (item, n) => accountName(item, t("social.accountFallback", { n })), t("clients.detail.channelAccounts", { count: instagram.length, connected: instagram.filter((item) => socialState(item).state === "connected").length })),
+        messenger: manyState(messenger, (item) => socialState(item).state, (item) => socialState(item).detail || "", (item, n) => accountName(item, t("social.accountFallback", { n })), t("clients.detail.channelAccounts", { count: messenger.length, connected: messenger.filter((item) => socialState(item).state === "connected").length })),
+      });
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [id, t, tab, channelKind]);
   // Back from a channel's setup, the cards are re-read: it may have connected or removed accounts.
-  const closeChannel = () => { setChannelKind(null); showSections(base, ["channels"]); setChannelStates(null); setStatesVersion((v) => v + 1); };
+  const closeChannel = () => { setChannelStates(null); showSections(base, ["channels"]); };
   const channelState = (key: ChannelKey): ChannelState => channelStates?.[key]?.state ?? "loading";
   const channelDetail = (key: ChannelKey): string => channelStates?.[key]?.detail ?? "";
 
@@ -177,23 +175,39 @@ export default function ClientDetailPage() {
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const defaultPortalUrl = `${origin}/portal/${client.portal_slug}`;
   const portalUrl = domain?.verified && domain.domain ? `https://${domain.domain}` : defaultPortalUrl;
-  return <div className="page">
+  const inSettings = SETTINGS_TABS.some((item) => item === tab);
+  const cloudStatus = channelState("whatsapp_cloud");
+  const cloudWarning = cloudStatus === "blocked" || cloudStatus === "pending";
+  const widgetStatus = channelState("webchat");
+  const clientLinks = [
+    { id: "crm", label: t("crm.title"), icon: ListChecks },
+    { id: "agents", label: t("clients.detail.tabAgents"), icon: Bot },
+    { id: "channels", label: t("clients.detail.tabChannels"), icon: Radio },
+    { id: "details", label: t("clients.detail.clientSettings"), icon: Settings2 },
+  ];
+  const settingsLabels: Record<typeof SETTINGS_TABS[number], string> = {
+    details: t("clients.detail.tabDetails"), teams: t("clients.detail.tabTeams"),
+    tags: t("clients.detail.tabTags"), fields: t("clients.detail.tabFields"),
+    templates: t("clients.detail.tabTemplates"), webhooks: t("clients.detail.tabWebhooks"),
+    portal: t("clients.detail.tabPortal"),
+  };
+  return <div className="page client-detail-page">
     <Link href="/clients" className="back-link"><ArrowLeft size={17} /> {t("clients.detail.back")}</Link>
     <header className="entity-header"><div className="entity-avatar xl">{client.name.slice(0, 2).toUpperCase()}</div><div><div className="title-line"><h1>{client.name}</h1><StatusBadge active={client.is_active} /></div><p>{businessLabel(catalog, client, lang) || t("clients.detail.industryUndefined")} · {client.agents.length === 1 ? t("clients.detail.agentOne", { count: client.agents.length }) : t("clients.detail.agentMany", { count: client.agents.length })}</p></div><div className="header-actions"><Link href={`/agents/new?client=${client.id}`} className="button primary"><Bot size={17} /> {t("clients.detail.newAgent")}</Link></div></header>
-    <SectionTabs<Tab> className="client-tabs" value={tab} onChange={changeTab} tabs={[
-      { id: "details", label: t("clients.detail.tabDetails"), icon: Settings2 },
-      { id: "crm", label: t("crm.title"), icon: ListChecks },
-      { id: "agents", label: t("clients.detail.tabAgents"), icon: Bot, badge: client.agents.length },
-      { id: "channels", label: t("clients.detail.tabChannels"), icon: Radio },
-      { id: "teams", label: t("clients.detail.tabTeams"), icon: Users },
-      { id: "tags", label: t("clients.detail.tabTags"), icon: Tag },
-      { id: "fields", label: t("clients.detail.tabFields"), icon: ListChecks },
-      { id: "templates", label: t("clients.detail.tabTemplates"), icon: FileText },
-      { id: "webhooks", label: t("clients.detail.tabWebhooks"), icon: Webhook },
-      { id: "portal", label: t("clients.detail.tabPortal"), icon: Globe2 },
-    ]} />
+    <nav className="client-section-nav" aria-label={t("clients.detail.clientSections")}>
+      {clientLinks.map(({ id: section, label, icon: Icon }) => (
+        <Link key={section} href={`${base}/${section}`} aria-current={section === "details" ? inSettings ? "true" : undefined : tab === section ? "page" : undefined}>
+          <Icon size={16} aria-hidden="true" />{label}
+        </Link>
+      ))}
+    </nav>
+    {inSettings && <nav className="client-section-nav client-settings-nav" aria-label={t("clients.detail.clientSettings")}>
+      {SETTINGS_TABS.map((section) => (
+        <Link key={section} href={`${base}/${section}`} aria-current={tab === section ? "page" : undefined}>{settingsLabels[section]}</Link>
+      ))}
+    </nav>}
 
-    {tab === "crm" && <CrmWorkspace base={`/clients/${id}`} agency canManage agents={client.agents} />}
+    {tab === "crm" && <CrmWorkspace base={`/clients/${id}`} agency canManage canManageChannels={canManageChannels} agents={client.agents} />}
 
     {tab === "details" && <form className="page-form" onSubmit={saveDetails}><section className="form-section"><div className="section-copy"><h2>{t("clients.detail.clientInfo")}</h2><p>{t("clients.detail.clientInfoCopy")}</p></div><div className="form-fields"><div className="logo-editor"><button type="button" className="logo-preview" onClick={() => logoRef.current?.click()}>{client.logo_url ? <img src={`${client.logo_url}&r=${logoVersion}`} alt={t("clients.detail.logoAlt")} /> : <ImagePlus size={24} />}</button><div><strong>{t("clients.detail.logoLabel")}</strong><small>{t("clients.detail.logoHint")}</small><div><button type="button" className="text-button" onClick={() => logoRef.current?.click()}>{t("clients.detail.logoChange")}</button>{client.logo_url && <button type="button" className="text-button danger-text" onClick={deleteLogo}><Trash2 size={14} /> {t("clients.detail.logoRemove")}</button>}</div></div><input ref={logoRef} hidden type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => uploadLogo(e.target.files?.[0])} /></div><IndustryPicker value={business} onChange={setBusiness} /><label><span className="label-row">{t("clients.detail.name")} <AiHint text={t("aiContext.businessName")} /></span><input name="name" required defaultValue={client.name} /></label><label>{t("clients.detail.timezoneLabel")}<Combobox value={timezone} onChange={setTimezone} options={TIMEZONES} placeholder={t("clients.detail.timezoneLabel")} /><span className="field-help">{t("clients.detail.timezoneHint")}</span></label><label className="switch-row"><span><strong>{t("clients.detail.activeClient")}</strong><small>{t("clients.detail.activeClientHint")}</small></span><input name="is_active" type="checkbox" defaultChecked={client.is_active} /></label></div></section><div className="form-footer split"><button type="button" className="button danger" onClick={openDelete}><Trash2 size={16} /> {t("clients.detail.deleteClient")}</button><button className="button primary" disabled={busy || !isBusinessComplete(business)}>{busy ? <LoaderCircle className="spin" size={17} /> : <Save size={17} />} {t("clients.detail.saveChanges")}</button></div></form>}
 
@@ -214,11 +228,27 @@ export default function ClientDetailPage() {
     </Modal>
     {tab === "agents" && (client.agents.length ? <div className="table-shell"><table className="data-table"><thead><tr><th>{t("clients.detail.colAgent")}</th><th>{t("clients.detail.colStatus")}</th><th /></tr></thead><tbody>{client.agents.map((agent) => <tr key={agent.id}><td><Link className="entity-cell" href={`/agents/${agent.id}`}><span className="agent-avatar"><Bot size={18} /></span><strong>{agent.name}</strong></Link></td><td><StatusBadge active={agent.is_active} /></td><td><Link className="row-arrow" href={`/agents/${agent.id}`}><ArrowRight size={17} /></Link></td></tr>)}</tbody></table></div> : <EmptyState icon={<Bot />} title={t("clients.detail.agentsEmptyTitle")} description={t("clients.detail.agentsEmptyDescription")} action={<Link href={`/agents/new?client=${client.id}`} className="button primary">{t("clients.detail.createAgent")}</Link>} />)}
 
-    {tab === "channels" && channelKind === "whatsapp-cloud" && <WhatsAppCloudSetup client={client} onBack={closeChannel} />}
+    {tab === "channels" && channelKind === "whatsapp-cloud" && <WhatsAppCloudSetup client={client} onBack={closeChannel} canManage={canManageChannels} />}
     {tab === "channels" && channelKind === "whatsapp" && <WhatsAppSetup client={client} onBack={closeChannel} />}
     {tab === "channels" && channelKind === "webchat" && <WebChatSetup client={client} onBack={closeChannel} />}
     {tab === "channels" && (channelKind === "instagram" || channelKind === "messenger") && <SocialChannelSetup provider={channelKind} client={client} onBack={closeChannel} />}
-    {tab === "channels" && !channelKind && <section className="compact-channel-grid"><article data-channel="whatsapp-cloud" className={channelState("whatsapp_cloud") === "connected" ? "channel-live" : ""}><span className="whatsapp"><MessageCircle size={20} /></span><div><strong>{t("channels.whatsappCloud.title")} <ChannelStateBadge state={channelState("whatsapp_cloud")} /></strong><small>{channelDetail("whatsapp_cloud") || t("clients.detail.channelWhatsappAvailable", { name: client.name })}</small></div><button type="button" className="button secondary" onClick={() => openChannel("whatsapp-cloud")}>{t("clients.detail.configure")}</button></article><article data-channel="whatsapp" className={channelState("whatsapp") === "connected" ? "channel-live" : ""}><span className="whatsapp"><QrCode size={20} /></span><div><strong>{t("channels.whatsapp.title")} <ChannelStateBadge state={channelState("whatsapp")} /></strong><small>{channelDetail("whatsapp") || t("clients.detail.channelWhatsappQrAvailable")}</small></div><button type="button" className="button secondary" onClick={() => openChannel("whatsapp")}>{t("clients.detail.configure")}</button></article><article data-channel="webchat" className={channelState("webchat") === "connected" ? "channel-live" : ""}><span className="webchat"><Globe2 size={20} /></span><div><strong>{t("channels.webchat.title")} <ChannelStateBadge state={channelState("webchat")} /></strong><small>{t("clients.detail.channelWebchatAvailable")}</small></div><button type="button" className="button secondary" onClick={() => openChannel("webchat")}>{t("clients.detail.configure")}</button></article>{(["instagram", "messenger"] as const).map((provider) => <article key={provider} data-channel={provider} className={channelState(provider) === "connected" ? "channel-live" : ""}><span className={provider === "instagram" ? "instagram" : "facebook"}><ChannelIcon channel={provider} size={20} /></span><div><strong>{t(`social.${provider}.title`)} <ChannelStateBadge state={channelState(provider)} /></strong><small>{channelDetail(provider) || t(`social.${provider}.description`)}</small></div><button type="button" className="button secondary" onClick={() => openChannel(provider)}>{t("social.configure")}</button></article>)}</section>}
+    {tab === "channels" && !channelKind && <section className="compact-channel-grid">
+      <article data-channel="whatsapp-cloud" className={cloudStatus === "connected" ? "channel-live" : ""}>
+        <span className="whatsapp"><MessageCircle size={20} /></span>
+        <div>
+          <strong>{t("channels.whatsappCloud.title")} {!cloudWarning && <ChannelStateBadge state={cloudStatus} />}</strong>
+          {cloudWarning && <span className="channel-warning">{whatsappCloudStatusLabel(cloudStatus, t)}</span>}
+          {cloudStatus === "blocked" && <p className="channel-action-hint">{t("clients.whatsappCloud.fundingActionHint")}</p>}
+          <small>{channelDetail("whatsapp_cloud") || t("clients.detail.channelWhatsappAvailable", { name: client.name })}</small>
+        </div>
+        {cloudStatus === "blocked" ? <div className="channel-card-actions">
+          <a className="button secondary" href="https://app.kapso.ai/" target="_blank" rel="noreferrer">{t("clients.whatsappCloud.reviewInKapso")} <ExternalLink size={15} aria-hidden="true" /></a>
+          <button type="button" className="button ghost" onClick={() => openChannel("whatsapp-cloud")}>{t("clients.detail.configure")}</button>
+        </div> : <button type="button" className="button secondary" onClick={() => openChannel("whatsapp-cloud")}>
+          {t(cloudStatus === "pending" ? "clients.whatsappCloud.finishSetup" : "clients.detail.configure")}
+        </button>}
+      </article>
+      <article data-channel="whatsapp" className={channelState("whatsapp") === "connected" ? "channel-live" : ""}><span className="whatsapp"><QrCode size={20} /></span><div><strong>{t("channels.whatsapp.title")} <ChannelStateBadge state={channelState("whatsapp")} /></strong><small>{channelDetail("whatsapp") || t("clients.detail.channelWhatsappQrAvailable")}</small></div><button type="button" className="button secondary" onClick={() => openChannel("whatsapp")}>{t("clients.detail.configure")}</button></article><article data-channel="webchat" className={widgetStatus === "connected" ? "channel-live" : ""}><span className="webchat"><Globe2 size={20} /></span><div><strong>{t("channels.webchat.title")} </strong>{widgetStatus !== "loading" && <small>{t(widgetStatus === "off" ? "clients.webchat.unconfigured" : widgetStatus === "connected" ? "clients.webchat.embedReady" : "clients.webchat.off")}</small>}</div><button type="button" className="button secondary" onClick={() => openChannel("webchat")}>{t("clients.detail.configure")}</button></article>{(["instagram", "messenger"] as const).map((provider) => <article key={provider} data-channel={provider} className={channelState(provider) === "connected" ? "channel-live" : ""}><span className={provider === "instagram" ? "instagram" : "facebook"}><ChannelIcon channel={provider} size={20} /></span><div><strong>{t(`social.${provider}.title`)} <ChannelStateBadge state={channelState(provider)} /></strong><small>{channelDetail(provider) || t(`social.${provider}.description`)}</small></div><button type="button" className="button secondary" onClick={() => openChannel(provider)}>{t("social.configure")}</button></article>)}</section>}
 
 
     {/* Teams and WhatsApp templates are the client's own, managed here or from its portal; the views are the portal's, pointed at the agency routes. */}

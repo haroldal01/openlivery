@@ -29,6 +29,7 @@ TEAMS_MANAGE = "teams.manage"
 # The reports tab.
 REPORTS_VIEW = "reports.view"
 CRM_MANAGE = "crm.manage"
+CHANNELS_MANAGE = "channels.manage"
 
 PERMISSIONS: tuple[str, ...] = (
     INBOX_DELETE,
@@ -39,6 +40,7 @@ PERMISSIONS: tuple[str, ...] = (
     TEAMS_MANAGE,
     REPORTS_VIEW,
     CRM_MANAGE,
+    CHANNELS_MANAGE,
 )
 
 ROLES: dict[str, frozenset[str]] = {

@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { CalendarDays, LoaderCircle, Plus, RefreshCw } from "lucide-react";
 import { api, messageFrom } from "@/lib/api";
 import { useLanguage, type I18nKey } from "@/lib/i18n";
@@ -28,13 +29,18 @@ const VIEWS: View[] = ["pipeline", "appointments", "automation", "whatsapp", "bi
 const numberValue = (data: FormData, key: string) => Number(data.get(key) || 0);
 const lines = (value: FormDataEntryValue | null) => String(value || "").split("\n").map((item) => item.trim()).filter(Boolean);
 
-export function CrmWorkspace({ base, agency = false, canManage = false, agents: suppliedAgents }: {
-  base: string; agency?: boolean; canManage?: boolean; agents?: { id: string; name: string }[];
+export function CrmWorkspace({ base, agency = false, canManage = false, canManageChannels = false, agents: suppliedAgents }: {
+  base: string; agency?: boolean; canManage?: boolean; canManageChannels?: boolean; agents?: { id: string; name: string }[];
 }) {
   const { t, lang } = useLanguage();
+  const sectionId = useId();
+  const search = useSearchParams();
+  const visibleTabs = VIEWS.filter((item) => (agency || item !== "billing") && (item !== "automation" || canManage) && (item !== "whatsapp" || canManageChannels));
+  const requestedView = search.get("crm");
+  const view = visibleTabs.find((item) => item === requestedView)
+    ?? (canManageChannels && (search.has("kapso_line") || search.has("setup_link_id")) ? "whatsapp" : "pipeline");
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [agents, setAgents] = useState(suppliedAgents || []);
-  const [view, setView] = useState<View>("pipeline");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState<"opportunity" | "appointment" | null>(null);
@@ -47,6 +53,12 @@ export function CrmWorkspace({ base, agency = false, canManage = false, agents: 
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [slot, setSlot] = useState("");
   const [consentSource, setConsentSource] = useState("");
+  const focusAppointments = useRef(false);
+  useEffect(() => {
+    if (view !== "automation" || !focusAppointments.current) return;
+    focusAppointments.current = false;
+    document.getElementById(`${sectionId}-enable-appointments`)?.focus();
+  }, [view, sectionId]);
   const load = useCallback(async () => {
     const value = await api<Workspace>(`${base}/crm`);
     setWorkspace(value);
@@ -57,10 +69,12 @@ export function CrmWorkspace({ base, agency = false, canManage = false, agents: 
     if (suppliedAgents) return;
     api<{ id: string; name: string }[]>(`${base}/agents`).then(setAgents).catch((err) => setError(messageFrom(err)));
   }, [base, suppliedAgents]);
-  useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    if (query.has("setup_link_id")) setView("whatsapp");
-  }, []);
+  function setView(next: View) {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("crm") === next) return;
+    url.searchParams.set("crm", next);
+    window.history.replaceState(null, "", url);
+  }
   useEffect(() => {
     if (!contactId) { setConversations([]); return; }
     let cancelled = false;
@@ -104,6 +118,18 @@ export function CrmWorkspace({ base, agency = false, canManage = false, agents: 
       reminder_text: data.get("reminder_text"), reminder_template: data.get("reminder_template"),
       reminder_language: data.get("reminder_language"), reminder_parameters: lines(data.get("reminder_parameters")) });
   }
+  function moveTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const last = visibleTabs.length - 1;
+    const next = event.key === "ArrowLeft" ? (index === 0 ? last : index - 1)
+      : event.key === "ArrowRight" ? (index === last ? 0 : index + 1)
+      : event.key === "Home" ? 0
+      : event.key === "End" ? last : null;
+    if (next === null) return;
+    event.preventDefault();
+    setView(visibleTabs[next]);
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+  }
+
   if (!workspace) return <div className="crm-workspace">{error ? <Alert>{error}</Alert> : <p><LoaderCircle size={18} className="spin" /> {t("crm.loading")}</p>}</div>;
   const config = workspace.settings;
   const contact = workspace.contacts.find((item) => item.id === contactId);
@@ -111,19 +137,37 @@ export function CrmWorkspace({ base, agency = false, canManage = false, agents: 
   const stamp = (value: string) => new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short", timeZone: workspace.timezone }).format(new Date(value));
   const statusLabel = (status: string) => t((`crm.${status}`) as I18nKey);
   return <div className="crm-workspace">
-    <div className="crm-toolbar"><div className="segmented" role="tablist" aria-label={t("crm.title")}>{VIEWS.filter((item) => (agency || item !== "billing") && (canManage || (item !== "automation" && item !== "whatsapp"))).map((item) => <button type="button" role="tab" aria-selected={view === item} className={view === item ? "active" : ""} key={item} onClick={() => setView(item)}>{t(`crm.${item}`)}</button>)}</div><button type="button" className="button secondary" disabled={busy} onClick={() => { setError(""); load().catch((err) => setError(messageFrom(err))); }}><RefreshCw size={15} /> {t("crm.refresh")}</button></div>
+    <div className="crm-toolbar">
+      <div className="segmented" role="tablist" aria-label={t("crm.title")}>
+        {visibleTabs.map((item, index) => (
+          <button key={item} id={`${sectionId}-${item}`} type="button" role="tab" aria-selected={view === item}
+            aria-controls={`${sectionId}-panel`} tabIndex={view === item ? 0 : -1}
+            className={view === item ? "active" : ""} onClick={() => setView(item)} onKeyDown={(event) => moveTab(event, index)}>
+            {t(`crm.${item}`)}
+          </button>
+        ))}
+      </div>
+      <button type="button" className="button secondary" disabled={busy} onClick={() => { setError(""); load().catch((err) => setError(messageFrom(err))); }}><RefreshCw size={15} /> {t("crm.refresh")}</button></div>
+    <div role="tabpanel" id={`${sectionId}-panel`} aria-labelledby={`${sectionId}-${view}`} tabIndex={0}>
     {error && <Alert>{error}</Alert>}
     {view === "pipeline" && <>
       <div className="crm-section-head"><div><h2>{t("crm.pipeline")}</h2><small>{t("crm.latest")}</small></div><button className="button primary" onClick={() => { setEditing(null); setModal("opportunity"); }}><Plus size={16} /> {t("crm.addOpportunity")}</button></div>
       <div className="crm-pipeline">{STAGES.map((stage) => <section key={stage}><header><strong>{t(`crm.${stage}`)}</strong><span>{workspace.opportunities.filter((row) => row.stage === stage).length}</span></header>{workspace.opportunities.filter((row) => row.stage === stage).map((row) => <article key={row.id}><button className="text-button" onClick={() => { setEditing(row); setModal("opportunity"); }}><strong>{row.title}</strong></button><small>{nameOf(row.contact_id)}</small>{row.notes && <p>{row.notes}</p>}<strong>{new Intl.NumberFormat(lang, { style: "currency", currency: "GTQ" }).format(row.value_cents / 100)}</strong><label className="sr-only" htmlFor={`stage-${row.id}`}>{t("crm.stage")}</label><select id={`stage-${row.id}`} value={row.stage} disabled={busy} onChange={(event) => mutate(`/opportunities/${row.id}`, "PATCH", { stage: event.target.value })}>{STAGES.map((value) => <option key={value} value={value}>{t(`crm.${value}`)}</option>)}</select></article>)}</section>)}</div>
     </>}
-    {view === "appointments" && <section className="crm-panel"><div className="crm-section-head"><div><h2><CalendarDays size={20} /> {t("crm.appointments")}</h2><p>{t("crm.timezone")}: {workspace.timezone}</p></div><button className="button primary" disabled={!config.appointments_enabled} onClick={() => { setContactId(""); setResource(config.resources[0]); setModal("appointment"); }}><Plus size={16} /> {t("crm.book")}</button></div>
+    {view === "appointments" && <section className="crm-panel"><div className="crm-section-head"><div><h2><CalendarDays size={20} /> {t("crm.appointments")}</h2><p>{t("crm.timezone")}: {workspace.timezone}</p></div><button className="button primary" disabled={!config.appointments_enabled} aria-describedby={!config.appointments_enabled ? `${sectionId}-booking-hint` : undefined} onClick={() => { setContactId(""); setResource(config.resources[0]); setModal("appointment"); }}><Plus size={16} /> {t("crm.book")}</button></div>
+      {!config.appointments_enabled && <div className="crm-booking-hint">
+        <p id={`${sectionId}-booking-hint`}>{t(canManage ? "crm.bookingDisabled" : "crm.bookingRequiresAdmin")}</p>
+        {canManage && <button type="button" className="button secondary" onClick={() => {
+          focusAppointments.current = true;
+          setView("automation");
+        }}>{t("crm.configureBooking")}</button>}
+      </div>}
       {!workspace.appointments.length && <p>{t("crm.empty")}</p>}
       <div className="crm-line-list">{workspace.appointments.map((row) => <article key={row.id}><div><strong>{row.title}</strong><small>{stamp(row.starts_at)} · {row.resource} · {statusLabel(row.status)}</small><small>{t("crm.delivery")}: {statusLabel(row.reminder_status)}{row.delivery_status && <> / {statusLabel(row.delivery_status)}</>}</small>{row.reminder_error && <p className="crm-error">{row.reminder_error}</p>}</div>{row.status === "confirmed" && <button className="button secondary" disabled={busy} onClick={() => mutate(`/appointments/${row.id}/cancel`, "POST")}>{t("crm.cancelAppointment")}</button>}</article>)}</div>
     </section>}
     {view === "automation" && canManage && <form className="crm-panel crm-grid" onSubmit={saveSettings}>
       <label className="crm-wide">{t("crm.faq")}<textarea name="business_faq" rows={6} maxLength={10000} defaultValue={config.business_faq} /><small>{t("crm.faqHint")}</small></label>
-      <label className="crm-check"><input type="checkbox" name="auto_leads" defaultChecked={config.auto_leads} /> {t("crm.autoLeads")}</label><label className="crm-check"><input type="checkbox" name="appointments_enabled" defaultChecked={config.appointments_enabled} /> {t("crm.enableAppointments")}</label>
+      <label className="crm-check"><input type="checkbox" name="auto_leads" defaultChecked={config.auto_leads} /> {t("crm.autoLeads")}</label><label className="crm-check"><input type="checkbox" id={`${sectionId}-enable-appointments`} name="appointments_enabled" defaultChecked={config.appointments_enabled} /> {t("crm.enableAppointments")}</label>
       <label>{t("crm.resources")}<textarea name="resources" rows={3} defaultValue={config.resources.join("\n")} required /></label>
       <fieldset><legend>{t("crm.weekdays")}</legend>{[0, 1, 2, 3, 4, 5, 6].map((day) => <label key={day} className="crm-check"><input type="checkbox" name="weekdays" value={day} defaultChecked={config.weekdays.includes(day)} /> {t(`crm.days.d${day}` as I18nKey)}</label>)}</fieldset>
       <label>{t("crm.opens")}<input name="opens_at" type="time" required defaultValue={config.opens_at} /></label><label>{t("crm.closes")}<input name="closes_at" type="time" required defaultValue={config.closes_at} /></label>
@@ -133,8 +177,9 @@ export function CrmWorkspace({ base, agency = false, canManage = false, agents: 
       <label className="crm-wide">{t("crm.templateParameters")}<textarea name="reminder_parameters" rows={3} defaultValue={config.reminder_parameters.join("\n")} /><small>{t("crm.reminderHint")}</small></label>
       <div className="crm-form-actions"><button className="button primary" disabled={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : null}{t("crm.save")}</button></div>
     </form>}
-    {view === "whatsapp" && canManage && <><KapsoConnection key={base} base={base} agents={agents} channels={workspace.channels} onRefresh={load} agency={agency} />{agency && <p className="crm-hint">{t("crm.pilotHint")}</p>}</>}
+    {view === "whatsapp" && canManageChannels && <KapsoConnection key={base} base={base} agents={agents} channels={workspace.channels} onRefresh={load} agency={agency} />}
     {view === "billing" && agency && <BillingView base={base} />}
+    </div>
     {canManage && workspace.webhook_errors.length > 0 && <section className="crm-panel"><h3>{t("crm.errors")}</h3>{workspace.webhook_errors.map((event) => <p key={event.id}>{stamp(event.created_at)} · {statusLabel(event.state)} · {event.error} {event.state === "failed" && <button className="button secondary" disabled={busy} onClick={() => mutate(`/webhook-events/${event.id}/retry`, "POST")}>{t("crm.retry")}</button>}</p>)}</section>}
     <Modal open={modal === "opportunity"} title={t("crm.addOpportunity")} onClose={() => setModal(null)}><form className="crm-grid" onSubmit={saveOpportunity} key={editing?.id || "new"}>
       <label className="crm-wide">{t("crm.titleLabel")}<input name="title" required maxLength={240} defaultValue={editing?.title} /></label>

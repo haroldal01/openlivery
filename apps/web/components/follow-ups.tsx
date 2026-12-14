@@ -50,16 +50,22 @@ export function FollowUpEditor({ agentId }: { agentId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  const [baseline, setBaseline] = useState("");
+  const signature = (resolve: boolean, on: boolean, sequence: Rule[], selected: string[]) =>
+    JSON.stringify([resolve, on, sequence, [...selected].sort()]);
+  const dirty = Boolean(baseline && signature(resolveEnabled, enabled, rules, channels) !== baseline);
 
   const apply = (config: FollowUpConfig) => {
     setResolveEnabled(config.resolve_enabled);
     setEnabled(config.enabled);
-    setRules([
+    const sequence = [
       ...(config.first_minutes != null ? [ruleOf(config.first_minutes, config.first_text, false)] : []),
       ...(config.first_minutes != null && config.second_minutes != null ? [ruleOf(config.second_minutes, config.second_text, false)] : []),
       ...(config.close_minutes != null ? [ruleOf(config.close_minutes, config.close_text, true)] : []),
-    ]);
+    ];
+    setRules(sequence);
     setChannels(config.channels);
+    setBaseline(signature(config.resolve_enabled, config.enabled, sequence, config.channels));
     setLimits({ min: config.min_minutes, max: config.max_minutes });
   };
   const load = useCallback(async () => apply(await api<FollowUpConfig>(`/agents/${agentId}/follow-ups`)), [agentId]);
@@ -106,6 +112,7 @@ export function FollowUpEditor({ agentId }: { agentId: string }) {
   }
 
   async function save() {
+    if (!dirty || busy) return;
     const invalid = enabled ? problem() : "";
     setSaved(false);
     if (invalid) { setError(invalid); return; }
@@ -175,7 +182,7 @@ export function FollowUpEditor({ agentId }: { agentId: string }) {
           </div>}
           {error && <Alert>{error}</Alert>}
           <div className="form-footer escalation-footer">
-            <span className="escalation-save">{saved && <span className="escalation-saved">{t("agents.escalation.savedNote")}</span>}<button type="button" className="button primary" onClick={save} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : t("agents.followUps.save")}</button></span>
+            <span className="escalation-save">{saved && <span className="escalation-saved">{t("agents.escalation.savedNote")}</span>}{dirty && <button type="button" className="button primary" onClick={save} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : t("agents.followUps.save")}</button>}</span>
           </div>
         </>}
       </div>

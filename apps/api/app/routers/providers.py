@@ -6,7 +6,7 @@ from ..database import get_db
 from ..deps import get_current_user
 from ..models import ProviderCredential, User
 from ..schemas import ProviderKeyUpdate, ProviderOut
-from ..security import decrypt_secret, encrypt_secret, mask_secret
+from ..security import decrypt_secret, encrypt_secret
 from ..services.ai import test_provider
 from ..services.providers import PROVIDERS, SUPPORTED, base_url_for, credential_source
 
@@ -37,7 +37,7 @@ def _out(provider: str, credential: ProviderCredential | None, source: str | Non
         "label": PROVIDERS[provider]["label"],
         "configured": source != "none",
         "source": source,
-        "api_key_masked": mask_secret(decrypt_secret(credential.encrypted_api_key)) if credential else "",
+        "api_key_masked": "••••••••" if credential else "",
     }
 
 

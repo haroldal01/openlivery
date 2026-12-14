@@ -4,7 +4,7 @@
 // by clicking, and nothing applied until the person says so. Days after
 // `max` cannot be picked.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Modal } from "@/components/ui";
 import { useLanguage } from "@/lib/i18n";
@@ -42,6 +42,10 @@ export function DateRangeModal({ open, from, to, max, onApply, onClose }: {
   const [start, setStart] = useState(from);
   const [end, setEnd] = useState<string | null>(to);
   const [cursor, setCursor] = useState(() => monthStart(parseISO(to || today)));
+  const previousMonth = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (open) previousMonth.current?.focus();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -73,7 +77,7 @@ export function DateRangeModal({ open, from, to, max, onApply, onClose }: {
       </div>
       <div className="drp-month">
         <header>
-          <button type="button" onClick={() => setCursor(addMonths(cursor, -1))} aria-label={t("reports.range.prevMonth")}><ChevronLeft size={16} /></button>
+          <button ref={previousMonth} type="button" onClick={() => setCursor(addMonths(cursor, -1))} aria-label={t("reports.range.prevMonth")}><ChevronLeft size={16} /></button>
           <strong>{cursor.toLocaleDateString(locale, { month: "long", year: "numeric" })}</strong>
           <button type="button" onClick={() => setCursor(addMonths(cursor, 1))} aria-label={t("reports.range.nextMonth")} disabled={localISO(addMonths(cursor, 1)) > today}><ChevronRight size={16} /></button>
         </header>

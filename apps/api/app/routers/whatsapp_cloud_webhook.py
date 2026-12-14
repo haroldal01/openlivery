@@ -21,7 +21,7 @@ from ..database import get_db
 from ..models import Conversation, Message, WhatsAppCloudChannel, now_utc
 from ..ratelimit import whatsapp_cloud_webhook_rate_limit
 from ..security import decrypt_secret
-from ..services.whatsapp_cloud import fetch_media, send_text
+from ..services.whatsapp_cloud import META_BILLING_ERROR, fetch_media, send_text
 from ..services.whatsapp_format import markdown_to_whatsapp
 from ..services.whatsapp_inbound import InboundMessage, process_inbound, send_reply_attachments
 from ..services.whatsapp_identity import contact_names, peer_id, resolve_peer_contact, user_id
@@ -230,6 +230,15 @@ def _apply_delivery_status(db: Session, channel: WhatsAppCloudChannel, status: d
         return
     message.delivery_status = state
     message.delivery_error = error
+    if channel.kapso_project_id:
+        if state in ("delivered", "read"):
+            channel.kapso_delivery_at = now_utc()
+            if channel.kapso_issue == "billing":
+                channel.kapso_issue = None
+        elif state == "failed" and any(str(item.get("code")) == META_BILLING_ERROR for item in status.get("errors") or []):
+            if channel.kapso_issue not in ("association", "meta"):
+                channel.kapso_issue = "billing"
+                channel.kapso_delivery_at = None
     db.commit()
 
 
@@ -248,6 +257,8 @@ def record_status(db: Session, channel: WhatsAppCloudChannel, status: dict) -> N
     parts = []
     for error in status.get("errors") or []:
         detail = (error.get("error_data") or {}).get("details") or error.get("message") or error.get("title") or ""
+        if channel.provider == "kapso":
+            detail = "Meta payment issue" if str(error.get("code")) == META_BILLING_ERROR else "Meta rejected delivery"
         parts.append(f"{error.get('code')}: {detail}".strip(": "))
     summary = "; ".join(parts) or "no error detail provided"
     _apply_delivery_status(db, channel, status, summary[:400])

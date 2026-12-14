@@ -8,14 +8,18 @@ messages (Meta's error detail, never the credentials).
 import httpx
 from urllib.parse import urlsplit
 from fastapi import HTTPException
+from sqlalchemy import update
 
 from ..config import get_settings
+from ..database import new_session
+from ..models import WhatsAppCloudChannel
 from .whatsapp_identity import recipient_fields
 
 MAX_MEDIA_BYTES = 20 * 1024 * 1024
 # Hard limit of the Cloud API for a text message body.
 MAX_TEXT_LENGTH = 4096
 GRAPH_TIMEOUT = 30
+META_BILLING_ERROR = "131042"
 
 
 def graph_url(path: str) -> str:
@@ -25,13 +29,19 @@ def graph_url(path: str) -> str:
 def graph_error(response: httpx.Response) -> str:
     try:
         message = response.json().get("error", {}).get("message")
-    except ValueError:
+    except (ValueError, AttributeError):
         message = None
-    return message or f"Meta API returned status {response.status_code}"
+    if not isinstance(message, str):
+        return f"Meta API returned status {response.status_code}"
+    for secret in (get_settings().kapso_api_key, get_settings().kapso_webhook_secret, get_settings().kapso_project_webhook_secret):
+        if secret:
+            message = message.replace(secret, "[redacted]")
+    return message
 
 
 async def graph_request(method: str, url: str, access_token: str, **kwargs) -> httpx.Response:
     headers = {"Authorization": f"Bearer {access_token}"}
+    kapso_send = False
     if access_token.startswith("kapso:"):
         settings = get_settings()
         if not settings.kapso_api_key:
@@ -47,11 +57,27 @@ async def graph_request(method: str, url: str, access_token: str, **kwargs) -> h
         if method == "POST" and urlsplit(url).path.endswith("/messages") and payload.get("type") not in (None, "reaction"):
             from .crm import reserve_kapso_message
             reserve_kapso_message(access_token.removeprefix("kapso:"))
+            kapso_send = True
     try:
         async with httpx.AsyncClient(timeout=GRAPH_TIMEOUT) as client:
-            return await client.request(method, url, headers=headers, **kwargs)
+            response = await client.request(method, url, headers=headers, **kwargs)
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="Could not reach the Meta API.") from exc
+    if kapso_send and response.is_error:
+        try:
+            error = response.json().get("error") or {}
+        except (ValueError, AttributeError):
+            error = {}
+        if isinstance(error, dict) and str(error.get("code")) == META_BILLING_ERROR:
+            with new_session() as db:
+                db.execute(update(WhatsAppCloudChannel).where(
+                    WhatsAppCloudChannel.provider == "kapso",
+                    WhatsAppCloudChannel.phone_number_id == access_token.removeprefix("kapso:"),
+                    WhatsAppCloudChannel.kapso_project_id == settings.kapso_project_id,
+                ).values(kapso_issue="billing", kapso_delivery_at=None))
+                db.commit()
+            raise HTTPException(409, "Meta rejected the payment method; review billing in WhatsApp Manager")
+    return response
 
 
 async def verify_phone_number(access_token: str, phone_number_id: str) -> dict:

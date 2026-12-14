@@ -251,6 +251,11 @@ export type WhatsAppCloudChannel = {
   provider: "meta" | "kapso";
   kapso_setup_link_id: string | null;
   kapso_webhook_id: string | null;
+  kapso_setup_expires_at: string | null;
+  kapso_setup_expired: boolean;
+  kapso_connection_type: "coexistence" | "dedicated" | null;
+  kapso_issue: "association" | "billing" | "meta" | "setup_failed" | null;
+  kapso_delivery_at: string | null;
   kapso_funding: { status?: string; paid_messages_paused?: boolean | null; reason?: string };
   id: string;
   client_id: string;

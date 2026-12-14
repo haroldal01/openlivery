@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 
 from conftest import TestingSession
 from test_whatsapp_cloud import _setup_channel, _webhook_payload
+from test_portal_roles import _open_portal, _person, _sign_in
 from app.config import get_settings
 from app.models import Appointment, Client, Contact, Conversation, KapsoWebhookEvent, Message, Opportunity, WhatsAppCloudChannel, now_utc
 from app.schemas_crm import AppointmentIn
@@ -29,55 +30,242 @@ def configure(monkeypatch):
     monkeypatch.setattr(settings, "kapso_api_key", "server-only-key")
     monkeypatch.setattr(settings, "kapso_webhook_secret", "signed-events-secret")
     monkeypatch.setattr(settings, "frontend_url", "https://crm.example.com")
+    monkeypatch.setattr(settings, "kapso_project_id", "pilot-project")
+    monkeypatch.setattr(settings, "kapso_project_webhook_secret", "fake-project-secret")
 
 
-def test_hosted_setup_verifies_customer_and_keeps_key_server_side(authenticated_client, monkeypatch):
+def test_customer_managed_setup_and_isolated_delivery(authenticated_client, monkeypatch, caplog):
     client = authenticated_client
-    customer, agent, _ = _setup_channel(client)
+    first, first_agent, old_line = _setup_channel(client)
+    second, second_agent, _ = _setup_channel(client, phone_number_id="222")
     configure(monkeypatch)
-    number = {"phone_number_id": "222", "customer_id": "customer-1", "business_account_id": "waba-1",
-        "display_phone_number": "+502 5309 4054", "status": "CONNECTED", "is_coexistence": True}
-    async def platform(method, path, **kwargs):
-        if path == "customers":
-            if method == "GET":
-                return {"data": []}
-            assert kwargs["json"]["customer"]["external_customer_id"] == customer["id"]
-            return {"data": {"id": "customer-1"}}
-        if path.endswith("setup_links"):
-            assert kwargs["json"]["setup_link"]["meta_billing_mode"] == "partner_managed"
-            return {"data": {"id": "link-1", "url": "https://setup.kapso.ai/s/abc"}}
-        if path == "whatsapp/phone_numbers":
-            return {"data": [number]}
-        if path.endswith("/funding"):
-            return {"data": {"status": "funded", "paid_messages": {"paused": False}}}
-        if method == "GET":
-            return {"data": []}
-        assert kwargs["json"]["whatsapp_webhook"]["kind"] == "meta"
-        return {"data": {"id": "webhook-1"}}
-    monkeypatch.setattr(kapso, "platform_request", platform)
-    base = f"/api/clients/{customer['id']}/kapso"
-    setup = client.post(base + "/setup-link", json={"agent_id": agent["id"]})
-    assert setup.status_code == 200, setup.text
-    identifier = setup.json()["channel_id"]
-    # A number belonging to another Kapso customer is never accepted.
-    number["customer_id"] = "another-customer"
-    response = client.post(base + f"/channels/{identifier}/refresh", json={"phone_number_id": "222"})
-    assert response.json()["status"] == "disconnected"
-    number["customer_id"] = "customer-1"
-    response = client.post(base + f"/channels/{identifier}/refresh", json={"phone_number_id": "222"})
-    assert response.status_code == 200, response.text
-    assert response.json()["status"] == "connected"
-    assert response.json()["kapso_webhook_id"] == "webhook-1"
-    assert response.json()["kapso_funding"]["status"] == "funded"
-    assert "/api/public/kapso/" in response.json()["webhook_url"]
-    assert "server-only-key" not in response.text
     with TestingSession() as db:
-        assert decrypt_secret(db.get(WhatsAppCloudChannel, uuid.UUID(identifier)).encrypted_access_token) == "kapso:222"
+        legacy = db.get(WhatsAppCloudChannel, uuid.UUID(old_line["id"]))
+        legacy.status = "connected"
+        db.commit()
+    customers, links, numbers, webhooks = {}, {}, {}, {}
+    created = []
+
+    async def platform(method, path, **kwargs):
+        if path == "customers" and method == "GET":
+            return {"data": list(customers.values())}
+        if path == "customers":
+            payload = kwargs["json"]["customer"]
+            external_id = payload["external_customer_id"]
+            assert external_id in (first["id"], second["id"])
+            assert external_id not in customers
+            await asyncio.sleep(0.03)
+            customers[external_id] = {"id": f"kapso-{external_id}", **payload}
+            if external_id == first["id"]:
+                raise HTTPException(502, "Simulated timeout after the customer was stored")
+            return {"data": customers[external_id]}
+        if path.endswith("/setup_links"):
+            customer_id = path.split("/")[1]
+            if method == "GET":
+                return {"data": links.get(customer_id, [])}
+            options = kwargs["json"]["setup_link"]
+            expected_type = "coexistence" if customer_id == f"kapso-{first['id']}" else "dedicated"
+            assert options["allowed_connection_types"] == [expected_type]
+            assert options["meta_billing_mode"] == "customer_managed"
+            assert options["language"] == "es" and not options["provision_phone_number"]
+            assert options["success_redirect_url"].startswith("https://crm.example.com/")
+            assert options["success_redirect_url"].endswith("&kapso_return=success")
+            assert options["failure_redirect_url"].endswith("&kapso_return=failure")
+            link_id = f"link-{len(created) + 1}"
+            created.append(link_id)
+            link = {"id": link_id, "url": f"https://setup.kapso.ai/s/private-{link_id}",
+                    "expires_at": (now_utc() + timedelta(days=30)).isoformat(),
+                    "status": "active", "whatsapp_setup_status": "pending"}
+            links.setdefault(customer_id, []).insert(0, link)
+            return {"data": link}
+        if path == "whatsapp/phone_numbers":
+            customer_id = kwargs["params"]["customer_id"]
+            return {"data": [number for number in numbers.values() if number["customer_id"] == customer_id]}
+        if path.endswith("/webhooks"):
+            identifier = path.split("/")[2]
+            if method == "GET":
+                return {"data": [webhooks[identifier]] if identifier in webhooks else []}
+            options = kwargs["json"]["whatsapp_webhook"]
+            assert options["kind"] == "meta" and options["secret_key"] == "signed-events-secret"
+            assert identifier not in webhooks
+            webhooks[identifier] = {"id": f"webhook-{identifier}", **options}
+            return {"data": webhooks[identifier]}
+        if path.startswith("whatsapp/phone_numbers/") and method == "GET":
+            identifier = path.split("/")[-1]
+            if identifier not in numbers:
+                raise HTTPException(404, "Kapso resource not found")
+            return {"data": numbers[identifier]}
+        raise AssertionError((method, path))
+
+    monkeypatch.setattr(kapso, "platform_request", platform)
+    first_base, second_base = (f"/api/clients/{item['id']}/kapso" for item in (first, second))
+    request = {"agent_id": first_agent["id"], "connection_type": "coexistence"}
+    assert client.post(first_base + "/setup-link", json=request).status_code == 502
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        responses = list(executor.map(lambda _: client.post(first_base + "/setup-link", json=request), range(2)))
+    assert [response.status_code for response in responses] == [200, 200]
+    assert responses[0].json() == responses[1].json()
+    assert len(created) == len(customers) == 1
+    line_id = responses[0].json()["channel_id"]
+    assert responses[0].headers["cache-control"] == "no-store"
+    with TestingSession() as db:
+        line = db.get(WhatsAppCloudChannel, uuid.UUID(line_id))
+        assert line.kapso_setup_url_encrypted and "private-" not in line.kapso_setup_url_encrypted
+        line.kapso_setup_expires_at = now_utc() - timedelta(seconds=1)
+        db.commit()
+    assert client.get(f"/api/whatsapp-cloud/channels/{line_id}").json()["kapso_setup_expired"] is True
+    renewed = client.post(first_base + "/setup-link", json=request)
+    assert renewed.status_code == 200 and renewed.json()["channel_id"] == line_id
+    assert renewed.json()["url"] != responses[0].json()["url"]
+    assert len(created) == 2 and len(customers) == 1
+    setup = client.post(second_base + "/setup-link", json={"agent_id": second_agent["id"], "connection_type": "dedicated"})
+    assert setup.status_code == 200, setup.text
+    other_line_id = setup.json()["channel_id"]
+    verify = first_base + f"/channels/{line_id}/refresh"
+    # The redirect's inputs do not confirm ownership or select a number.
+    assert client.post(verify, json={"phone_number_id": "602"}).json()["phone_number_id"] == ""
+    def project_event(business, number_id, project="pilot-project", secret=b"fake-project-secret"):
+        raw = json.dumps({"phone_number_id": number_id, "project": {"id": project},
+                          "customer": {"id": customers[business["id"]]["id"]}}).encode()
+        return client.post("/api/public/kapso/project/webhook", content=raw, headers={
+            "x-webhook-event": "whatsapp.phone_number.created",
+            "x-webhook-signature": hmac.new(secret, raw, hashlib.sha256).hexdigest(),
+        })
+    assert project_event(first, "601", secret=b"bad-secret").status_code == 401
+    assert project_event(first, "601", project="another-project").status_code == 403
+    assert project_event(first, "601").status_code == 200
+    assert project_event(first, "601").status_code == 200
+    with TestingSession() as db:
+        assert db.scalar(select(func.count(KapsoWebhookEvent.id))) == 1
+        asyncio.run(kapso_worker.run_due(db))
+        assert db.get(WhatsAppCloudChannel, uuid.UUID(line_id)).kapso_issue == "meta"
+    for business, identifier, coexistence in ((first, "601", True), (second, "602", False)):
+        number = {"phone_number_id": identifier, "customer_id": customers[business["id"]]["id"],
+                  "business_account_id": f"waba-{identifier}", "display_phone_number": f"+12025550{identifier}",
+                  "status": "CONNECTED", "is_coexistence": coexistence, "project_id": "pilot-project"}
+        numbers[identifier] = number
+        links[number["customer_id"]][0]["whatsapp_setup_status"] = "completed"
+    assert project_event(first, "601").status_code == 200
+    assert project_event(first, "601").status_code == 200
+    with TestingSession() as db:
+        event = db.scalar(select(KapsoWebhookEvent))
+        event.available_at = now_utc()
+        db.commit()
+        asyncio.run(kapso_worker.run_due(db))
+        assert event.state == "done"
+    second_verified = client.post(second_base + f"/channels/{other_line_id}/refresh")
+    assert second_verified.json()["phone_number_id"] == "602"
+    assert len(webhooks) == 2
+    verified = client.post(verify).json()
+    assert verified["phone_number_id"] == "601" and verified["waba_id"] == "waba-601"
+    assert verified["status"] == "connected" and verified["kapso_delivery_at"] is None
+    assert "private-link" not in json.dumps(verified) and "server-only-key" not in json.dumps(verified)
+    with TestingSession() as db:
+        assert db.get(WhatsAppCloudChannel, uuid.UUID(old_line["id"])).status == "connected"
+
+    def line_event(channel_id, number, *, messages=(), statuses=()):
+        payload = _webhook_payload(list(messages), phone_number_id=number)
+        payload["entry"][0]["id"] = f"waba-{number}"
+        payload["entry"][0]["changes"][0]["value"]["statuses"] = list(statuses)
+        raw = json.dumps(payload).encode()
+        return client.post(f"/api/public/kapso/channels/{channel_id}/webhook", content=raw, headers={
+            "x-webhook-signature": hmac.new(b"signed-events-secret", raw, hashlib.sha256).hexdigest()})
+    for channel_id, number in ((line_id, "601"), (other_line_id, "602")):
+        message = {"id": f"in-{number}", "type": "text", "from": "12025550101", "text": {"body": "Fictional inquiry"}}
+        assert line_event(channel_id, number, messages=[message]).status_code == 200
+        assert line_event(channel_id, number, messages=[message]).status_code == 200
+    monkeypatch.setattr(kapso_worker, "reply_delay_seconds", lambda _: 0)
+    with TestingSession() as db:
+        asyncio.run(kapso_worker.run_due(db, limit=1))
+        # Put all due intakes before reply phases and switch the resulting threads to human.
+        db.query(KapsoWebhookEvent).filter(KapsoWebhookEvent.state == "reply_due").update(
+            {"available_at": now_utc() + timedelta(hours=1)})
+        db.commit()
+        asyncio.run(kapso_worker.run_due(db, limit=1))
+        threads = {str(row.client_id): row for row in db.scalars(select(Conversation))}
+        assert set(threads) == {first["id"], second["id"]}
+        assert db.scalar(select(func.count(Message.id))) == 2
+        for thread in threads.values():
+            thread.mode = "human"
+        db.commit()
+        first_thread, second_thread = (str(threads[item["id"]].id) for item in (first, second))
+
+    sends = []
+    http_client_type = httpx.AsyncClient
+    def fake_send(request):
+        sends.append(request)
+        assert request.headers["X-API-Key"] == "server-only-key"
+        assert request.url.path.endswith("/601/messages")
+        if len(sends) == 3:
+            return httpx.Response(400, json={"error": {"code": 131042, "message": "Payment issue"}})
+        return httpx.Response(200, json={"messages": [{"id": "out-601" if len(sends) == 1 else "billing-601"}]})
+    monkeypatch.setattr(whatsapp_cloud.httpx, "AsyncClient", lambda **kwargs: http_client_type(transport=httpx.MockTransport(fake_send), **kwargs))
+    _person(client, first, "owner@cedar.example.com")
+    _person(client, first, "operator@cedar.example.com")
+    _open_portal(client, first)
+    _sign_in(client, first, "operator@cedar.example.com")
+    portal = f"/api/portal/{first['portal_slug']}"
+    assert client.post(portal + "/kapso/setup-link", json=request).status_code == 403
+    assert client.post(portal + f"/kapso/channels/{line_id}/refresh").status_code == 403
+    assert client.post(portal + f"/conversations/{second_thread}/reply", json={"content": "Reply"}).status_code == 404
+    reply_url = portal + f"/conversations/{first_thread}/reply"
+    assert client.post(reply_url, json={"content": "Reply", "phone_number_id": "602"}).status_code == 200
+    receipt = {"id": "out-601", "status": "delivered"}
+    assert line_event(other_line_id, "602", statuses=[receipt]).status_code == 200
+    assert line_event(line_id, "601", statuses=[receipt]).status_code == 200
+    with TestingSession() as db:
+        asyncio.run(kapso_worker.run_due(db))
+        assert db.get(WhatsAppCloudChannel, uuid.UUID(line_id)).kapso_delivery_at
+        assert db.get(WhatsAppCloudChannel, uuid.UUID(other_line_id)).kapso_delivery_at is None
+        assert db.scalar(select(Message).where(Message.external_message_id == "out-601")).delivery_status == "delivered"
+    assert client.post(reply_url, json={"content": "Second reply"}).status_code == 200
+    failure = {"id": "billing-601", "status": "failed", "errors": [{"code": 131042}]}
+    assert line_event(line_id, "601", statuses=[failure]).status_code == 200
+    with TestingSession() as db:
+        asyncio.run(kapso_worker.run_due(db))
+        assert db.scalar(select(Message).where(Message.external_message_id == "billing-601")).delivery_status == "failed"
+        assert db.get(WhatsAppCloudChannel, uuid.UUID(line_id)).kapso_issue == "billing"
+    assert client.post(reply_url, json={"content": "Third reply"}).status_code == 409
+    assert client.post(verify).json()["kapso_issue"] == "billing"
+    del numbers["601"]
+    missing = client.post(verify).json()
+    assert missing["kapso_issue"] == "association" and missing["phone_number_id"] == "601"
+    assert "private-link" not in caplog.text and "server-only-key" not in caplog.text
+
+
+@pytest.mark.parametrize("status", ["connected", "disconnected"])
+def test_import_rejects_an_already_linked_kapso_number(authenticated_client, monkeypatch, status):
+    client = authenticated_client
+    business, agent, _ = _setup_channel(client)
+    configure(monkeypatch)
+
+    async def refresh(db, line):
+        line.status = status
+        db.commit()
+
+    refresh_mock = AsyncMock(side_effect=refresh)
+    monkeypatch.setattr(kapso, "refresh_channel", refresh_mock)
+    monkeypatch.setattr(kapso, "platform_request", AsyncMock(return_value={"data": {
+        "phone_number_id": "333", "customer_id": "kapso-existing-customer",
+    }}))
+
+    route = f"/api/clients/{business['id']}/kapso/import"
+    payload = {"agent_id": agent["id"], "phone_number_id": "333", "label": "Original inbox"}
+    first = client.post(route, json=payload)
+    assert first.status_code == 200, first.text
+    repeated = client.post(route, json={**payload, "label": "Replacement inbox"})
+    assert repeated.status_code == 409
+    refresh_mock.assert_awaited_once()
+    with TestingSession() as db:
+        line = db.scalars(select(WhatsAppCloudChannel).where(WhatsAppCloudChannel.phone_number_id == "333")).one()
+        assert str(line.id) == first.json()["id"]
+        assert line.label == "Original inbox" and line.status == status
 
 
 def test_signed_webhook_lead_reply_deduplication_and_handoff(authenticated_client, monkeypatch):
     client = authenticated_client
     customer, agent, channel = _setup_channel(client)
+    _, _, other_channel = _setup_channel(client, phone_number_id="222")
     configure(monkeypatch)
     with TestingSession() as db:
         business = db.get(Client, uuid.UUID(customer["id"]))
@@ -85,6 +273,8 @@ def test_signed_webhook_lead_reply_deduplication_and_handoff(authenticated_clien
         line = db.get(WhatsAppCloudChannel, uuid.UUID(channel["id"]))
         line.provider, line.status = "kapso", "connected"
         line.encrypted_access_token = encrypt_secret("kapso:111")
+        second_line = db.get(WhatsAppCloudChannel, uuid.UUID(other_channel["id"]))
+        second_line.provider, second_line.status = "kapso", "connected"
         db.commit()
     monkeypatch.setattr(whatsapp_inbound, "run_completion", AsyncMock(return_value=Completion("Welcome")))
     send = AsyncMock(return_value="outbound-1")
@@ -96,6 +286,8 @@ def test_signed_webhook_lead_reply_deduplication_and_handoff(authenticated_clien
     headers = {"x-webhook-signature": hmac.new(b"signed-events-secret", raw, hashlib.sha256).hexdigest()}
     url = f"/api/public/kapso/channels/{channel['id']}/webhook"
     assert client.post(url, content=raw).status_code == 401
+    other_url = f"/api/public/kapso/channels/{other_channel['id']}/webhook"
+    assert client.post(other_url, content=raw, headers=headers).status_code == 403
     assert client.post(url, content=raw, headers=headers).status_code == 200
     assert client.post(url, content=raw, headers=headers).status_code == 200
     with TestingSession() as db:
@@ -103,8 +295,9 @@ def test_signed_webhook_lead_reply_deduplication_and_handoff(authenticated_clien
         for _ in range(3):
             asyncio.run(kapso_worker.run_due(db))
         assert db.scalar(select(func.count(Message.id))) == 2
-        assert db.scalar(select(func.count(Opportunity.id))) == 1
+        assert db.scalars(select(Opportunity.client_id)).all() == [uuid.UUID(customer["id"])]
         conversation = db.scalar(select(Conversation))
+        assert str(conversation.client_id) == customer["id"]
         conversation.mode = "human"
         db.commit()
     assert send.await_count == 1

@@ -21,14 +21,14 @@ export function SectionTabs<T extends string>({ tabs, value, onChange, className
     <>
       <nav className={`tabs section-tabs${className ? ` ${className}` : ""}`}>
         {tabs.map((tab) => (
-          <button key={tab.id} type="button" data-tab={tab.id} className={tab.id === value ? "active" : ""} onClick={() => onChange(tab.id)}>
+          <button key={tab.id} type="button" data-tab={tab.id} aria-current={tab.id === value ? "page" : undefined} className={tab.id === value ? "active" : ""} onClick={() => onChange(tab.id)}>
             {tab.icon && <tab.icon size={17} />} {tab.label}{tab.badge !== undefined && <> <span>{tab.badge}</span></>}
           </button>
         ))}
       </nav>
       <div className="section-pager">
         <button type="button" className="button ghost" disabled={!previous} aria-label={previous?.label} onClick={() => previous && onChange(previous.id)}><ChevronLeft size={18} /></button>
-        <div className="section-pager-current">
+        <div className="section-pager-current" aria-current="page" aria-live="polite">
           {current.icon && <current.icon size={17} />}<strong>{current.label}</strong>{current.badge !== undefined && <span>{current.badge}</span>}<small>{index + 1} / {tabs.length}</small>
         </div>
         <button type="button" className="button ghost" disabled={!next} aria-label={next?.label} onClick={() => next && onChange(next.id)}><ChevronRight size={18} /></button>

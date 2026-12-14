@@ -1,9 +1,9 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, AudioLines, Bot, CheckCircle2, FileText, ImageIcon, LoaderCircle, MessageSquareText, Plug, Plus, Power, PowerOff, RefreshCw, Save, Settings2, Sparkles, Trash2, UploadCloud, XCircle } from "lucide-react";
+import { ArrowLeft, AudioLines, Bot, CheckCircle2, FileText, ImageIcon, LoaderCircle, MessageSquareText, Plug, Plus, Power, PowerOff, RefreshCw, SlidersHorizontal, Save, Settings2, Sparkles, Trash2, UploadCloud, XCircle } from "lucide-react";
 import { SectionTabs } from "@/components/section-tabs";
 import { api, messageFrom } from "@/lib/api";
 import { currentSections, showSections } from "@/lib/section-path";
@@ -25,8 +25,14 @@ import { DEFAULT_PROVIDER, DEFAULT_AUDIO_MODEL, DEFAULT_EMBEDDING_MODEL, DEFAULT
 import { narrowModels, useAvailableModels } from "@/lib/use-available-models";
 import type { Agent, AgentTool, KnowledgeDocument, QAPair, EmbeddingModelInfo } from "@/types";
 
-type Tab = "basics" | "knowledge" | "tools" | "playground";
-const TABS: Tab[] = ["basics", "knowledge", "tools", "playground"];
+type Tab = "basics" | "advanced" | "knowledge" | "tools" | "playground";
+const TABS: Tab[] = ["basics", "advanced", "knowledge", "tools", "playground"];
+
+type PromptField = "instructions" | "personality" | "brief_summary" | "brief_products" | "brief_audience" | "brief_policies" | "brief_dos" | "brief_donts";
+
+function changedSettings(draft: Partial<Agent>, baseline: Partial<Agent>) {
+  return Object.fromEntries(Object.entries(draft).filter(([key, value]) => value !== baseline[key as keyof Agent]));
+}
 
 export default function AgentDetailPage() {
   const { t, lang } = useLanguage();
@@ -36,6 +42,7 @@ export default function AgentDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [agent, setAgent] = useState<Agent | null>(null);
   const [name, setName] = useState("");
+  const [promptEdits, setPromptEdits] = useState<Partial<Record<PromptField, string>>>({});
   const [promptTokens, setPromptTokens] = useState<number | null>(null);
   const [provider, setProvider] = useState<string>(DEFAULT_PROVIDER);
   const [model, setModel] = useState("");
@@ -57,6 +64,8 @@ export default function AgentDetailPage() {
   const managedTools = tools.filter((tool) => agentToolsExtensions.isManaged(tool));
   const ManagedSection = agentToolsExtensions.ManagedSection;
   const [tab, setTab] = useState<Tab>("basics");
+  const [advancedOpened, setAdvancedOpened] = useState(false);
+  useEffect(() => { if (tab === "advanced") setAdvancedOpened(true); }, [tab]);
   const [busy, setBusy] = useState(false);
   // Deactivating silences the agent everywhere, so it asks first; activating does not.
   const [confirmingDeactivate, setConfirmingDeactivate] = useState(false);
@@ -64,15 +73,20 @@ export default function AgentDetailPage() {
   const [embeddingModels, setEmbeddingModels] = useState<EmbeddingModelInfo[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const applyAdvanced = (saved: Agent) => {
+    setTemperature(saved.temperature); setMaxTokens(saved.max_tokens); setMemoryLimit(saved.memory_limit);
+    setPhoneHandoverMinutes(saved.phone_handover_minutes); setReplyDelayMin(saved.reply_delay_min_seconds); setReplyDelayMax(saved.reply_delay_max_seconds);
+    setImageEnabled(saved.image_enabled); setImageModel(saved.image_model || DEFAULT_IMAGE_MODEL);
+    setAudioEnabled(saved.audio_enabled); setAudioModel(saved.audio_model || DEFAULT_AUDIO_MODEL);
+  };
+
   const load = async () => {
     const [a, d, q, tl] = await Promise.all([api<Agent>(`/agents/${id}`), api<KnowledgeDocument[]>(`/agents/${id}/documents`), api<QAPair[]>(`/agents/${id}/qa`), api<AgentTool[]>(`/agents/${id}/tools`)]);
-    setAgent(a); setName(a.name); setDocuments(d); setQaPairs(q); setTools(tl);
+    setAgent(a); setName(a.name); setPromptEdits({}); setDocuments(d); setQaPairs(q); setTools(tl);
     // What the model receives on every message, measured on the real prompt.
     api<{ prompt: string }>(`/agents/${id}/prompt`).then((r) => setPromptTokens(estimateTokens(r.prompt))).catch(() => setPromptTokens(null));
     setProvider(a.provider); setModel(a.model);
-    setTemperature(a.temperature); setMaxTokens(a.max_tokens); setMemoryLimit(a.memory_limit); setPhoneHandoverMinutes(a.phone_handover_minutes); setReplyDelayMin(a.reply_delay_min_seconds); setReplyDelayMax(a.reply_delay_max_seconds);
-    setImageEnabled(a.image_enabled); setImageModel(a.image_model || DEFAULT_IMAGE_MODEL);
-    setAudioEnabled(a.audio_enabled); setAudioModel(a.audio_model || DEFAULT_AUDIO_MODEL);
+    applyAdvanced(a);
   };
 
   const contextWindow = modelContextWindow(model);
@@ -130,19 +144,42 @@ export default function AgentDetailPage() {
     if (!section) showSections(`/agents/${id}`, [wanted]);
   }, [id]);
   const changeTab = (next: Tab) => { setTab(next); showSections(`/agents/${id}`, [next]); };
-  // The prompt preview is what the model receives; it changes with every save,
-  // so it is fetched fresh each time the tab is opened.
+  const promptField = (field: PromptField) => ({
+    name: field,
+    value: promptEdits[field] ?? agent?.[field] ?? "",
+    onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
+      const value = event.target.value;
+      setPromptEdits((edits) => ({ ...edits, [field]: value }));
+    },
+  });
+  const essentialChanges = agent ? changedSettings({ name, model, ...promptEdits }, agent) : {};
+  const advancedChanges = agent ? changedSettings({
+    temperature, max_tokens: maxTokens, memory_limit: memoryLimit, phone_handover_minutes: phoneHandoverMinutes,
+    reply_delay_min_seconds: replyDelayMin, reply_delay_max_seconds: replyDelayMax,
+    image_enabled: imageEnabled, image_model: imageModel, audio_enabled: audioEnabled, audio_model: audioModel,
+  }, {
+    ...agent, image_model: agent.image_model || DEFAULT_IMAGE_MODEL, audio_model: agent.audio_model || DEFAULT_AUDIO_MODEL,
+  }) : {};
+  const essentialDirty = Object.keys(essentialChanges).length > 0;
+  const advancedDirty = Object.keys(advancedChanges).length > 0;
 
-  async function saveConfig(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true);
-    const form = new FormData(event.currentTarget);
-    const payload = { name, instructions: form.get("instructions"), personality: form.get("personality"), brief_summary: form.get("brief_summary"), brief_products: form.get("brief_products"), brief_audience: form.get("brief_audience"), brief_policies: form.get("brief_policies"), brief_dos: form.get("brief_dos"), brief_donts: form.get("brief_donts"), provider, model, prompt_language: lang, temperature, max_tokens: maxTokens, memory_limit: memoryLimit, phone_handover_minutes: phoneHandoverMinutes, reply_delay_min_seconds: replyDelayMin, reply_delay_max_seconds: replyDelayMax, image_enabled: imageEnabled, image_model: imageModel, audio_enabled: audioEnabled, audio_model: audioModel };
+  async function saveConfig(event: FormEvent<HTMLFormElement>, section: "basics" | "advanced") {
+    event.preventDefault();
+    const essential = section === "basics";
+    if (busy || !(essential ? essentialDirty : advancedDirty)) return;
+    setBusy(true);
+    const payload = essential ? { ...essentialChanges, prompt_language: lang } : advancedChanges;
     try {
-      setAgent(await api<Agent>(`/agents/${id}`, { method: "PATCH", body: JSON.stringify(payload) }));
+      const updated = await api<Agent>(`/agents/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+      setAgent(updated);
+      if (essential) {
+        setName(updated.name); setModel(updated.model); setPromptEdits({});
+      } else {
+        applyAdvanced(updated);
+      }
       api<{ prompt: string }>(`/agents/${id}/prompt`).then((r) => setPromptTokens(estimateTokens(r.prompt))).catch(() => {});
       toast.success(t("agents.detail.configSaved"));
-    }
-    catch (err) { toast.error(messageFrom(err)); } finally { setBusy(false); }
+    } catch (err) { toast.error(messageFrom(err)); } finally { setBusy(false); }
   }
 
   const router = useRouter();
@@ -221,38 +258,48 @@ export default function AgentDetailPage() {
     {confirmingDeactivate && <ConfirmModal title={t("agents.detail.deactivateTitle")} message={t("agents.detail.deactivateCopy")} confirmLabel={t("agents.detail.unpublish")} cancelLabel={t("common.cancel")} confirmIcon={<PowerOff size={15} />} onConfirm={togglePublish} onClose={() => setConfirmingDeactivate(false)} />}
     <SectionTabs<Tab> value={tab} onChange={changeTab} tabs={[
       { id: "basics", label: t("agents.detail.tabBasics"), icon: Settings2 },
+      { id: "advanced", label: t("agents.detail.tabAdvanced"), icon: SlidersHorizontal },
       { id: "knowledge", label: t("agents.detail.tabKnowledge"), icon: FileText, badge: documents.length },
       { id: "tools", label: t("tools.tab"), icon: Plug, badge: tools.length },
       { id: "playground", label: t("agents.detail.tabPlayground"), icon: MessageSquareText },
     ]} />
 
-    {tab === "basics" && <form className="settings-form" onSubmit={saveConfig}>
-      <section className="settings-section"><div className="settings-copy"><h3>{t("agents.detail.generalHeading")} <AiHint text={t("aiContext.agentName")} /></h3><p>{t("agents.detail.generalCopy")}</p></div><div className="settings-fields"><div className="form-grid"><label>{t("agents.detail.nameLabel")}<input value={name} required onChange={(e) => setName(e.target.value)} /></label><label>{t("agents.detail.clientLabel")}<input value={agent.client.name} readOnly /></label></div><p className="greeting-preview">{t("agents.detail.greetingPreview", { name: name.trim() || agent.name, client: agent.client.name })}</p></div></section>
-      <section className="settings-section"><div className="settings-copy"><h3>{t("agents.detail.briefBusinessHeading")} <AiHint text={t("aiContext.agentBusiness")} /></h3><p>{t("agents.detail.briefBusinessCopy")}</p></div><div className="settings-fields">
-        <label>{t("agents.detail.briefSummaryLabel")}<textarea name="brief_summary" rows={2} defaultValue={agent.brief_summary} placeholder={t("agents.detail.briefSummaryPlaceholder")} /></label>
+    {tab === "basics" && <form className="settings-form" onSubmit={(event) => saveConfig(event, "basics")}>
+      <fieldset className="agent-edit-fields" disabled={busy}>
+      <section className="settings-section"><div className="settings-copy"><h2>{t("agents.detail.generalHeading")} <AiHint text={t("aiContext.agentName")} /></h2><p>{t("agents.detail.generalCopy")}</p></div><div className="settings-fields"><div className="form-grid"><label>{t("agents.detail.nameLabel")}<input value={name} required onChange={(e) => setName(e.target.value)} /></label><label>{t("agents.detail.clientLabel")}<input value={agent.client.name} readOnly /></label></div><p className="greeting-preview">{t("agents.detail.greetingPreview", { name: name.trim() || agent.name, client: agent.client.name })}</p></div></section>
+      <section className="settings-section"><div className="settings-copy"><h2>{t("agents.detail.briefBusinessHeading")} <AiHint text={t("aiContext.agentBusiness")} /></h2><p>{t("agents.detail.briefBusinessCopy")}</p></div><div className="settings-fields">
+        <label>{t("agents.detail.briefSummaryLabel")}<textarea {...promptField("brief_summary")} rows={2} placeholder={t("agents.detail.briefSummaryPlaceholder")} /></label>
         <div className="form-grid">
-          <label>{t("agents.detail.briefProductsLabel")}<textarea name="brief_products" rows={3} defaultValue={agent.brief_products} placeholder={t("agents.detail.briefProductsPlaceholder")} /></label>
-          <label>{t("agents.detail.briefAudienceLabel")}<textarea name="brief_audience" rows={3} defaultValue={agent.brief_audience} placeholder={t("agents.detail.briefAudiencePlaceholder")} /></label>
+          <label>{t("agents.detail.briefProductsLabel")}<textarea {...promptField("brief_products")} rows={3} placeholder={t("agents.detail.briefProductsPlaceholder")} /></label>
+          <label>{t("agents.detail.briefAudienceLabel")}<textarea {...promptField("brief_audience")} rows={3} placeholder={t("agents.detail.briefAudiencePlaceholder")} /></label>
         </div>
-        <label>{t("agents.detail.briefPoliciesLabel")}<textarea name="brief_policies" rows={3} defaultValue={agent.brief_policies} placeholder={t("agents.detail.briefPoliciesPlaceholder")} /><span className="field-help">{t("agents.detail.briefPoliciesHelp")}</span></label>
+        <label>{t("agents.detail.briefPoliciesLabel")}<textarea {...promptField("brief_policies")} rows={3} placeholder={t("agents.detail.briefPoliciesPlaceholder")} /><span className="field-help">{t("agents.detail.briefPoliciesHelp")}</span></label>
       </div></section>
-      <section className="settings-section"><div className="settings-copy"><h3>{t("agents.detail.briefJobHeading")} <AiHint text={t("aiContext.agentJob")} /></h3><p>{t("agents.detail.briefJobCopy")}</p></div><div className="settings-fields">
-        <label>{t("agents.detail.instructionsLabel")}<textarea name="instructions" rows={8} defaultValue={agent.instructions} placeholder={t("agents.detail.instructionsPlaceholder")} /></label>
+      <section className="settings-section"><div className="settings-copy"><h2>{t("agents.detail.briefJobHeading")} <AiHint text={t("aiContext.agentJob")} /></h2><p>{t("agents.detail.briefJobCopy")}</p></div><div className="settings-fields">
+        <label>{t("agents.detail.instructionsLabel")}<textarea {...promptField("instructions")} rows={8} placeholder={t("agents.detail.instructionsPlaceholder")} /></label>
         <div className="form-grid">
-          <label>{t("agents.detail.briefDosLabel")}<textarea name="brief_dos" rows={3} defaultValue={agent.brief_dos} placeholder={t("agents.detail.briefDosPlaceholder")} /></label>
-          <label>{t("agents.detail.briefDontsLabel")}<textarea name="brief_donts" rows={3} defaultValue={agent.brief_donts} placeholder={t("agents.detail.briefDontsPlaceholder")} /></label>
+          <label>{t("agents.detail.briefDosLabel")}<textarea {...promptField("brief_dos")} rows={3} placeholder={t("agents.detail.briefDosPlaceholder")} /></label>
+          <label>{t("agents.detail.briefDontsLabel")}<textarea {...promptField("brief_donts")} rows={3} placeholder={t("agents.detail.briefDontsPlaceholder")} /></label>
         </div>
         <span className="field-help">{t("agents.detail.briefRulesHelp")}</span>
-        <label>{t("agents.detail.personalityLabel")}<textarea name="personality" rows={3} defaultValue={agent.personality} placeholder={t("agents.detail.personalityPlaceholder")} /></label>
+        <label>{t("agents.detail.personalityLabel")}<textarea {...promptField("personality")} rows={3} placeholder={t("agents.detail.personalityPlaceholder")} /></label>
       </div></section>
-      <ContactCaptureEditor agentId={agent.id} clientId={agent.client_id} />
-      <EscalationRulesEditor agentId={agent.id} clientId={agent.client_id} />
-      <FollowUpEditor agentId={agent.id} />
-      <section className="settings-section"><div className="settings-copy"><h3>{t("agents.detail.aiModelHeading")}</h3><p>{t("agents.detail.aiModelCopy")}</p></div><div className="settings-fields">
+      <section className="settings-section"><div className="settings-copy"><h2>{t("agents.detail.aiModelHeading")}</h2><p>{t("agents.detail.aiModelCopy")}</p></div><div className="settings-fields">
         <label>{t("agents.detail.modelLabel")}{(() => { const allowed = narrowModels(modelsFor(provider), available?.chat?.[provider]); const known = modelOptionsFor(provider).filter((item) => allowed.includes(item.id)); const ordered = [...known.filter((item) => item.recommended), ...known.filter((item) => !item.recommended)].map((item) => item.id); const options = [...ordered, ...allowed.filter((id) => !ordered.includes(id))]; const labels = Object.fromEntries(known.map((item) => [item.id, item.label])); const tierOf = (g: string) => g === "fast" ? t("agents.wizard.modelGroupFast") : g === "balanced" ? t("agents.wizard.modelGroupBalanced") : t("agents.wizard.modelGroupCapable"); const tags = Object.fromEntries(known.map((item) => [item.id, item.recommended ? t("agents.wizard.modelBadgeRecommended") : tierOf(item.group)])); return <Combobox value={model} onChange={setModel} options={options} labels={labels} tags={tags} placeholder={t("agents.detail.modelPlaceholder")} allowCustom />; })()}</label>
         <div className="context-bar"><div style={{ width: `${contextPct}%` }} /><small><Sparkles size={12} /> {t("agents.detail.promptTokens", { count: (promptTokens ?? 0).toLocaleString(lang) })} · {t("agents.detail.contextUsage", { count: (promptTokens ?? 0).toLocaleString(lang), total: contextWindow.toLocaleString(lang) })}</small></div>
         <Alert type="info">{t("agents.detail.providerKeysPrefix")}<Link href="/settings">{t("agents.detail.settingsLink")}</Link>.</Alert>
-        <details className="advanced-options wizard-advanced"><summary>{t("agents.detail.advancedHeading")}</summary><p className="field-help">{t("agents.detail.advancedCopy")}</p>
+      </div></section>
+      </fieldset>
+      {essentialDirty && <div className="sticky-save"><span>{t("agents.detail.unsaved")}</span><button type="submit" className="button primary" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <Save size={17} />} {t("agents.detail.saveConfig")}</button></div>}
+    </form>}
+
+    {(tab === "advanced" || advancedOpened) && <div hidden={tab !== "advanced"}>
+      <div className="settings-form">
+      <form className="settings-form" onSubmit={(event) => saveConfig(event, "advanced")}>
+        <fieldset className="agent-edit-fields" disabled={busy}>
+        <section className="settings-section">
+          <div className="settings-copy"><h2>{t("agents.detail.advancedHeading")}</h2><p>{t("agents.detail.advancedCopy")}</p></div>
+          <div className="settings-fields">
         <div className="slider-field"><div className="slider-head"><span>{t("agents.detail.temperatureLabel")}</span><strong>{temperature.toFixed(1)}/2</strong></div><input type="range" min="0" max="2" step="0.1" value={temperature} onChange={(e) => setTemperature(Number(e.target.value))} /><span className="field-help">{t("agents.detail.temperatureHint")}</span></div>
         <div className="slider-field"><div className="slider-head"><span>{t("agents.detail.maxTokensLabel")}</span><strong>{maxTokens}/8192</strong></div><input type="range" min="256" max="8192" step="256" value={maxTokens} onChange={(e) => setMaxTokens(Number(e.target.value))} /><span className="field-help">{t("agents.detail.maxTokensHint")}</span></div>
         <div className="slider-field"><div className="slider-head"><span>{t("agents.detail.memoryLimitLabel")}</span><strong>{memoryLimit}/100</strong></div><input type="range" min="0" max="100" step="1" value={memoryLimit} onChange={(e) => setMemoryLimit(Number(e.target.value))} /><span className="field-help">{t("agents.detail.memoryLimitHint")}</span></div>
@@ -269,11 +316,17 @@ export default function AgentDetailPage() {
           <label className="capability-head"><input type="checkbox" checked={audioEnabled} onChange={(e) => setAudioEnabled(e.target.checked)} /><AudioLines size={17} /><span><strong>{t("agents.detail.audioLabel")}</strong><small>{t("agents.detail.audioHint")}</small></span></label>
           {audioEnabled && <label className="capability-model">{t("agents.detail.modelLabel")}<Combobox value={audioModel} onChange={setAudioModel} options={narrowModels(AUDIO_MODELS, available?.audio)} placeholder={DEFAULT_AUDIO_MODEL} allowCustom /></label>}
         </div>
-        </details>
-      </div></section>
-      <div className="sticky-save"><div className="sticky-left"><button type="button" className="button danger" onClick={() => { setDeleteError(null); setDeleteName(""); setDeleteOpen(true); }}><Trash2 size={16} /> {t("agents.detail.deleteAgent")}</button><span>{t("agents.detail.stickyNote")}</span></div><button className="button primary" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <Save size={17} />} {t("agents.detail.saveConfig")}</button></div>
-    </form>}
-
+          </div>
+        </section>
+        </fieldset>
+        {advancedDirty && <div className="sticky-save"><span>{t("agents.detail.unsaved")}</span><button type="submit" className="button primary" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <Save size={17} />} {t("agents.detail.saveConfig")}</button></div>}
+      </form>
+      <ContactCaptureEditor agentId={agent.id} clientId={agent.client_id} />
+      <EscalationRulesEditor agentId={agent.id} clientId={agent.client_id} />
+      <FollowUpEditor agentId={agent.id} />
+      <div className="form-footer"><button type="button" className="button danger" onClick={() => { setDeleteError(null); setDeleteName(""); setDeleteOpen(true); }}><Trash2 size={16} /> {t("agents.detail.deleteAgent")}</button></div>
+      </div>
+    </div>}
 
     {tab === "knowledge" && <div className="knowledge-stack">
       <section className="panel documents-panel"><div className="panel-head"><div><h3>{t("agents.detail.pdfHeading")}</h3><p>{t("agents.detail.pdfCopy")}</p></div></div>

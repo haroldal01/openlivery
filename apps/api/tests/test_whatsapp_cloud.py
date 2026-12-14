@@ -59,7 +59,7 @@ def _post_signed(client: TestClient, channel_id: str, payload: dict, secret: str
     )
 
 
-def _setup_channel(client: TestClient, *, image_enabled: bool = False) -> tuple[dict, dict, dict]:
+def _setup_channel(client: TestClient, *, image_enabled: bool = False, phone_number_id: str = "111") -> tuple[dict, dict, dict]:
     customer = client.post(
         "/api/clients",
         json={"name": "Bistro", "is_active": True},
@@ -82,7 +82,7 @@ def _setup_channel(client: TestClient, *, image_enabled: bool = False) -> tuple[
         f"/api/whatsapp-cloud/channels/{customer['id']}",
         json={
             "agent_id": agent["id"],
-            "phone_number_id": "111",
+            "phone_number_id": phone_number_id,
             "waba_id": "waba-1",
             "access_token": "meta-access-token",
             "app_secret": APP_SECRET,

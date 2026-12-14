@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, BadgeCheck, Bot, CheckCircle2, CircleAlert, ClipboardCopy, KeyRound, LoaderCircle, Plug, Power, RefreshCw, ShieldCheck, Smartphone, Trash2, Webhook } from "lucide-react";
 import { Alert, Modal } from "@/components/ui";
-import { AccountList } from "@/components/account-list";
+import { AccountList, type AccountRow } from "@/components/account-list";
 import { ConfirmModal } from "@/components/confirm-modal";
 import { api, messageFrom } from "@/lib/api";
-import { accountName, accountTitle, messagingLimitLabel, qualityLabel, qualityTone, rememberLine, requestedLine, type ChannelSetupProps } from "@/lib/channels";
+import { accountName, accountTitle, messagingLimitLabel, qualityLabel, qualityTone, rememberLine, requestedLine, whatsappCloudState, whatsappCloudStatusLabel, whatsappCloudSummary, type ChannelSetupProps } from "@/lib/channels";
 import { useT, type I18nKey } from "@/lib/i18n";
 import type { WhatsAppCloudChannel } from "@/types";
 import { KapsoConnection } from "@/components/kapso-connection";
@@ -35,7 +35,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
  * view opens on the list of them; one is picked from there (or named by
  * `?line=<id>`) and the panels below then configure that one. `?new`, or an
  * empty list, starts another. */
-export function WhatsAppCloudSetup({ client, onBack }: ChannelSetupProps) {
+export function WhatsAppCloudSetup({ client, onBack, canManage }: ChannelSetupProps & { canManage: boolean }) {
   const t = useT();
   const id = client.id;
   const [lines, setLines] = useState<WhatsAppCloudChannel[]>([]);
@@ -77,12 +77,14 @@ export function WhatsAppCloudSetup({ client, onBack }: ChannelSetupProps) {
       .then((items) => {
         setLines(items);
         const wanted = requestedLine();
-        const setupId = new URLSearchParams(window.location.search).get("setup_link_id");
-        const line = items.find((item) => item.id === wanted.line || (setupId && item.kapso_setup_link_id === setupId)) ?? null;
-        if (wanted.adding || (!line && !items.length)) startAdding(); else show(line);
+        const query = new URLSearchParams(window.location.search);
+        const returnLine = query.get("kapso_line");
+        const line = items.find((item) => item.id === (returnLine || wanted.line)) ?? null;
+        if (canManage && !line && (wanted.adding || !items.length)) startAdding(); else show(line);
+
       })
       .catch((err) => setError(messageFrom(err))).finally(() => setLoading(false));
-  }, [id, show, startAdding]);
+  }, [canManage, id, show, startAdding]);
 
   async function save(): Promise<WhatsAppCloudChannel | null> {
     if (!agentId) return null;
@@ -140,7 +142,7 @@ export function WhatsAppCloudSetup({ client, onBack }: ChannelSetupProps) {
   if (loading) return <div className="page-loading"><LoaderCircle className="spin" /> {t("clients.whatsappCloud.loading")}</div>;
   if (adding || channel?.provider === "kapso") return <div className="wa-page">
     <button type="button" className="back-link" onClick={lines.length ? () => show(null) : onBack}><ArrowLeft size={17} /> {t("common.back")}</button>
-    <KapsoConnection key={id} base={`/clients/${id}`} agents={client.agents} channels={lines} agency
+    <KapsoConnection key={id} base={`/clients/${id}`} agents={client.agents} channels={lines} agency canManage={canManage}
       onRefresh={() => api<WhatsAppCloudChannel[]>(`/whatsapp-cloud/clients/${id}/channels`).then(setLines)} />
   </div>;
   const state = stateKeys[channel?.status || "disconnected"];
@@ -148,21 +150,23 @@ export function WhatsAppCloudSetup({ client, onBack }: ChannelSetupProps) {
   const nameOf = (line: WhatsAppCloudChannel) => accountName(line, t("clients.whatsappCloud.numberFallback", { n: lines.indexOf(line) + 1 }));
   const listView = !adding && !channel;
   const agentNameOf = (line: WhatsAppCloudChannel) => client.agents.find((agent) => agent.id === line.agent_id)?.name || t("clients.detail.noAgent");
-  const rows = lines.map((line) => ({
-    id: line.id, title: line.phone_number || line.display_name || nameOf(line), inboxName: nameOf(line),
-    agentName: `${t("clients.detail.colAgent")}: ${agentNameOf(line)}`,
-    state: line.status === "connected" && line.is_enabled ? "connected" as const : "disconnected" as const,
-    stateLabel: t(stateKeys[line.status].label),
-  }));
-  const connectedCount = rows.filter((row) => row.state === "connected").length;
+  const rows = lines.map<AccountRow>((line) => {
+    const state = whatsappCloudState(line);
+    return {
+      id: line.id, title: line.phone_number || line.display_name || nameOf(line), inboxName: nameOf(line),
+      agentName: `${t("clients.detail.colAgent")}: ${agentNameOf(line)}`,
+      state: state === "blocked" ? "pending" : state,
+      stateLabel: line.status === "error" ? t(stateKeys.error.label) : whatsappCloudStatusLabel(state, t, line),
+    };
+  });
   return <div className="wa-page">
     {listView || !lines.length
       ? <button type="button" className="back-link" onClick={onBack}><ArrowLeft size={17} /> {t("clients.detail.channelsBack")}</button>
       : <button type="button" className="back-link" onClick={() => show(null)}><ArrowLeft size={17} /> {t("clients.whatsappCloud.title")}</button>}
-    <header className="wa-header"><div className="wa-mark"><BadgeCheck size={26} /></div><div><span>{listView ? t("clients.whatsapp.channelOf", { name: client.name }) : `${t("clients.whatsappCloud.title")} · ${client.name}`}</span><h1>{channel ? accountTitle(channel, nameOf(channel)) : adding ? t("clients.whatsappCloud.newNumber") : t("clients.whatsappCloud.title")}</h1><p>{t("clients.whatsappCloud.headerCopy")}</p></div>{channel && <div className={`wa-state ${channel.status}`}>{channel.status === "connected" ? <CheckCircle2 size={17} /> : channel.status === "error" ? <CircleAlert size={17} /> : <RefreshCw size={17} />} {t(state.label)}</div>}</header>
+    <header className="wa-header"><div className="wa-mark"><BadgeCheck size={26} /></div><div><span>{listView ? t("clients.whatsapp.channelOf", { name: client.name }) : `${t("clients.whatsappCloud.title")} · ${client.name}`}</span><h1>{channel ? accountTitle(channel, nameOf(channel)) : adding ? t("clients.whatsappCloud.newNumber") : t("clients.whatsappCloud.title")}</h1><p>{t(channel ? "clients.whatsappCloud.metaHeaderCopy" : "clients.whatsappCloud.headerCopy")}</p></div>{channel && <div className={`wa-state ${channel.status}`}>{channel.status === "connected" ? <CheckCircle2 size={17} /> : channel.status === "error" ? <CircleAlert size={17} /> : <RefreshCw size={17} />} {t(state.label)}</div>}</header>
     {error && <Alert>{error}</Alert>}
-    {listView && <AccountList rows={rows} summary={lines.length === 1 ? t("clients.detail.channelNumberOne") : t("clients.detail.channelNumbers", { count: lines.length, connected: connectedCount })} addLabel={t("clients.detail.addNumber")} openLabel={t("clients.detail.configure")} onOpen={(lineId) => show(lines.find((line) => line.id === lineId) ?? null)} onAdd={startAdding} />}
-    {!listView && <div className="wa-layout"><main>
+    {listView && <AccountList rows={rows} summary={whatsappCloudSummary(lines, t)} addLabel={t("crm.newConnection")} openLabel={t("clients.detail.configure")} onOpen={(lineId) => show(lines.find((line) => line.id === lineId) ?? null)} onAdd={canManage ? startAdding : undefined} />}
+    {!listView && canManage && <div className="wa-layout"><main>
       <section className="wa-panel"><div className="wa-panel-head"><span><Bot size={19} /></span><div><h2>{t("clients.whatsapp.assignedAgent")}</h2><p>{t("clients.whatsapp.assignedAgentCopy")}</p></div></div><div className="wa-agent-row"><label>{t("clients.whatsapp.agentToRespond")}<select value={agentId} onChange={(event) => setAgentId(event.target.value)} disabled={busy}><option value="">{t("clients.whatsapp.selectAgent")}</option>{client.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.is_active ? "" : t("clients.whatsapp.inactiveSuffix")}</option>)}</select></label><label>{t("clients.whatsapp.lineName")}<input value={label} maxLength={80} placeholder={t("clients.whatsapp.lineNamePlaceholder")} onChange={(event) => setLabel(event.target.value)} disabled={busy} /></label></div><p className="social-meta">{t("clients.whatsapp.lineNameHint")}</p>{!client.agents.length && <Alert>{t("clients.whatsapp.needsAgent")}</Alert>}</section>
       <section className="wa-panel"><div className="wa-panel-head"><span><KeyRound size={19} /></span><div><h2>{t("clients.whatsappCloud.credentialsTitle")}</h2><p>{t("clients.whatsappCloud.credentialsCopy")} <a href={t("clients.whatsappCloud.guideUrl")} target="_blank" rel="noreferrer">{t("clients.whatsappCloud.guideLink")}</a>.</p></div></div>
         <div className="wa-cloud-form">

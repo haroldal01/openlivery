@@ -22,6 +22,11 @@ class WhatsAppCloudChannelOut(BaseModel):
     provider: str = "meta"
     kapso_setup_link_id: str | None = None
     kapso_webhook_id: str | None = None
+    kapso_setup_expires_at: datetime | None = None
+    kapso_setup_expired: bool = False
+    kapso_connection_type: str | None = None
+    kapso_issue: str | None = None
+    kapso_delivery_at: datetime | None = None
     kapso_funding: dict = Field(default_factory=dict)
     phone_number: str | None
     display_name: str | None

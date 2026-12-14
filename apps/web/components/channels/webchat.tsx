@@ -19,26 +19,32 @@ export function WebChatSetup({ client, onBack }: ChannelSetupProps) {
   const id = client.id;
   const [channel, setChannel] = useState<WidgetChannel | null>(null);
   const [agentId, setAgentId] = useState(client.agents[0]?.id || "");
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(false);
   const [greeting, setGreeting] = useState("");
   const [color, setColor] = useState("#075985");
   const [position, setPosition] = useState<"right" | "left">("right");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const applyChannel = (current: WidgetChannel) => {
+    setChannel(current);
+    setAgentId(current.agent_id);
+    setEnabled(current.is_enabled);
+    setGreeting(current.greeting);
+    setColor(current.color || "#075985");
+    setPosition(current.position);
+  };
+  const dirty = agentId !== (channel?.agent_id ?? client.agents[0]?.id ?? "")
+    || enabled !== (channel?.is_enabled ?? false) || greeting !== (channel?.greeting ?? "")
+    || color !== (channel?.color || "#075985") || position !== (channel?.position ?? "right");
+
   useEffect(() => {
     api<WidgetChannel>(`/webchat/channels/${id}`)
-      .then((current) => {
-        setChannel(current);
-        setAgentId(current.agent_id);
-        setEnabled(current.is_enabled);
-        setGreeting(current.greeting);
-        setColor(current.color || "#075985");
-        setPosition(current.position);
-      })
+      .then(applyChannel)
       .catch((err) => {
-        if (!(err instanceof ApiError && err.status === 404)) { setError(messageFrom(err)); return; }
+        if (!(err instanceof ApiError && err.status === 404)) { setLoadError(messageFrom(err)); return; }
         setChannel(null);
       })
       .finally(() => setLoading(false));
@@ -48,18 +54,24 @@ export function WebChatSetup({ client, onBack }: ChannelSetupProps) {
     if (!agentId) return;
     setBusy(true); setError("");
     try {
-      setChannel(await api<WidgetChannel>(`/webchat/channels/${id}`, { method: "PUT", body: JSON.stringify({ agent_id: agentId, is_enabled: enabled, greeting, color, position }) }));
+      applyChannel(await api<WidgetChannel>(`/webchat/channels/${id}`, { method: "PUT", body: JSON.stringify({ agent_id: agentId, is_enabled: enabled, greeting, color, position }) }));
       toast.success(t("clients.webchat.saved"));
     } catch (err) { setError(messageFrom(err)); } finally { setBusy(false); }
   }
 
   if (loading) return <div className="page-loading"><LoaderCircle className="spin" /> {t("clients.webchat.loading")}</div>;
+  if (loadError) return <div className="wa-page">
+    <button type="button" className="back-link" onClick={onBack}><ArrowLeft size={17} /> {t("clients.detail.channelsBack")}</button>
+    <Alert>{loadError}</Alert>
+  </div>;
   const origin = typeof window === "undefined" ? "" : window.location.origin;
-  const snippet = channel ? `<script src="${origin}/widget.js" data-agent="${channel.public_id}" data-color="${color}" data-position="${position}" async></script>` : "";
-  const live = Boolean(channel && channel.is_enabled);
+  const snippet = channel ? `<script src="${origin}/widget.js" data-agent="${channel.public_id}" data-color="${channel.color}" data-position="${channel.position}" async></script>` : "";
+  const live = channel?.is_enabled === true;
+  const status = dirty ? "clients.webchat.unsaved" : !channel ? "clients.webchat.unconfigured"
+    : live ? "clients.webchat.embedReady" : "clients.webchat.off";
   return <div className="wa-page">
     <button type="button" className="back-link" onClick={onBack}><ArrowLeft size={17} /> {t("clients.detail.channelsBack")}</button>
-    <header className="wa-header"><div className="wa-mark"><Globe2 size={26} /></div><div><span>{t("clients.whatsapp.channelOf", { name: client.name })}</span><h1>{t("clients.webchat.title")}</h1><p>{t("clients.webchat.headerCopy")}</p></div>{channel && <span className={live ? "pill purple" : "pill"}>{live ? t("clients.webchat.live") : t("clients.webchat.off")}</span>}</header>
+    <header className="wa-header"><div className="wa-mark"><Globe2 size={26} /></div><div><span>{t("clients.whatsapp.channelOf", { name: client.name })}</span><h1>{t("clients.webchat.title")}</h1><p>{t("clients.webchat.headerCopy")}</p></div><span role="status" className={dirty ? "pill amber" : live ? "pill green" : "pill"}>{t(status)}</span></header>
     {error && <Alert>{error}</Alert>}
     <div className="wa-layout"><main>
       <section className="wa-panel"><div className="wa-panel-head"><span><Bot size={19} /></span><div><h2>{t("clients.whatsapp.assignedAgent")}</h2><p>{t("clients.whatsapp.assignedAgentCopy")}</p></div></div>
@@ -75,10 +87,11 @@ export function WebChatSetup({ client, onBack }: ChannelSetupProps) {
             <label>{t("clients.webchat.position")}<select value={position} onChange={(event) => setPosition(event.target.value === "left" ? "left" : "right")} disabled={busy}><option value="right">{t("clients.webchat.positionRight")}</option><option value="left">{t("clients.webchat.positionLeft")}</option></select></label>
           </div>
         </div>
-        <div className="wa-actions"><button className="button primary" onClick={save} disabled={!agentId || busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <Save size={17} />} {t("clients.webchat.save")}</button></div>
+        <div className="wa-actions"><button className="button primary" onClick={save} disabled={!agentId || busy || Boolean(channel && !dirty)}>{busy ? <LoaderCircle className="spin" size={17} /> : <Save size={17} />} {t("clients.webchat.save")}</button></div>
       </section>
       <section className="wa-panel"><div className="wa-panel-head"><span><Code size={19} /></span><div><h2>{t("clients.webchat.embedTitle")}</h2><p>{t("clients.webchat.embedCopy")}</p></div></div>
         {channel ? <>
+          {dirty && <Alert type="info">{t("clients.webchat.savedEmbed")}</Alert>}
           {!live && <Alert type="info">{t("clients.webchat.embedOff")}</Alert>}
           <pre className="embed-snippet">{snippet}</pre>
           <div className="embed-actions"><button type="button" className="button secondary" onClick={() => { navigator.clipboard.writeText(snippet); toast.success(t("clients.webchat.copied")); }}><Copy size={15} /> {t("clients.webchat.copyCode")}</button><a className="button ghost" href={`/widget/${channel.public_id}`} target="_blank" rel="noreferrer"><ExternalLink size={15} /> {t("clients.webchat.preview")}</a></div>

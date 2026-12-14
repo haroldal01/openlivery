@@ -40,6 +40,17 @@ export function EscalationRulesEditor({ agentId, clientId }: { agentId: string; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  const [baseline, setBaseline] = useState("");
+  const signature = (items: Rule[], enabled: boolean, destination: string) => JSON.stringify([
+    enabled, destination, items.map(({ condition, team_id, assignee_id, is_active }) => [condition, team_id, assignee_id, is_active]),
+  ]);
+  const dirty = Boolean(baseline && signature(rules, builtinOn, defaultDest) !== baseline);
+  const applyConfig = (config: Config) => {
+    const enabled = config.builtin_enabled ?? true;
+    const destination = config.default_team_id ? `team:${config.default_team_id}` : config.default_assignee_id ? `user:${config.default_assignee_id}` : "";
+    setRules(config.rules); setBuiltinOn(enabled); setDefaultDest(destination);
+    setBaseline(signature(config.rules, enabled, destination));
+  };
 
   const load = useCallback(async () => {
     const [config, teamRows, peopleRows, tagRows] = await Promise.all([
@@ -49,9 +60,7 @@ export function EscalationRulesEditor({ agentId, clientId }: { agentId: string; 
       api<TagRow[]>(`/clients/${clientId}/contact-tags`).catch(() => [] as TagRow[]),
     ]);
     setTags(tagRows);
-    setRules(config.rules);
-    setBuiltinOn(config.builtin_enabled ?? true);
-    setDefaultDest(config.default_team_id ? `team:${config.default_team_id}` : config.default_assignee_id ? `user:${config.default_assignee_id}` : "");
+    applyConfig(config);
     setTeams(teamRows);
     setPeople(peopleRows.map((row) => ({ id: row.id, name: row.name.trim() || row.email })));
   }, [agentId, clientId]);
@@ -74,6 +83,7 @@ export function EscalationRulesEditor({ agentId, clientId }: { agentId: string; 
     });
 
   async function save() {
+    if (!dirty || busy) return;
     setBusy(true); setError(""); setSaved(false);
     try {
       const ruleRows = rules
@@ -91,8 +101,7 @@ export function EscalationRulesEditor({ agentId, clientId }: { agentId: string; 
         rules: ruleRows,
       };
       const saved = await api<Config>(`/agents/${agentId}/escalation-rules`, { method: "PUT", body: JSON.stringify(payload) });
-      setRules(saved.rules);
-      setBuiltinOn(saved.builtin_enabled ?? true);
+      applyConfig(saved);
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
     } catch (err) { setError(messageFrom(err)); } finally { setBusy(false); }
@@ -214,7 +223,7 @@ export function EscalationRulesEditor({ agentId, clientId }: { agentId: string; 
 
           {error && <Alert>{error}</Alert>}
           <div className="form-footer escalation-footer">
-            <span className="escalation-save">{saved && <span className="escalation-saved">{t("agents.escalation.savedNote")}</span>}<button type="button" className="button primary" onClick={save} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : t("agents.escalation.save")}</button></span>
+            <span className="escalation-save">{saved && <span className="escalation-saved">{t("agents.escalation.savedNote")}</span>}{dirty && <button type="button" className="button primary" onClick={save} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : t("agents.escalation.save")}</button>}</span>
           </div>
         </>}
       </div>

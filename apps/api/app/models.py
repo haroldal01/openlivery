@@ -57,6 +57,13 @@ class User(Base):
     agency: Mapped[Agency] = relationship(back_populates="users")
 
 
+class RevokedSession(Base):
+    __tablename__ = "revoked_sessions"
+
+    token_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class Client(Base):
     __tablename__ = "clients"
 
@@ -340,6 +347,14 @@ class WhatsAppCloudChannel(Base):
     provider: Mapped[str] = mapped_column(String(20), default="meta", server_default="meta")
     kapso_setup_link_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     kapso_webhook_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    kapso_project_id: Mapped[str | None] = mapped_column(String(80))
+    kapso_customer_id: Mapped[str | None] = mapped_column(String(80))
+    kapso_setup_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    kapso_setup_url_encrypted: Mapped[str | None] = mapped_column(Text, deferred=True)
+    kapso_connection_type: Mapped[str | None] = mapped_column(String(20))
+    kapso_setup_known_numbers: Mapped[list | None] = mapped_column(JSON)
+    kapso_issue: Mapped[str | None] = mapped_column(String(30))
+    kapso_delivery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     phone_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
     display_name: Mapped[str | None] = mapped_column(String(180), nullable=True)
     label: Mapped[str | None] = mapped_column(String(80), nullable=True)

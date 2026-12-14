@@ -149,10 +149,10 @@ def is_synthetic_reply(data: dict) -> bool:
 
 def _log_synthetic(data: dict, attempt: int) -> None:
     choice = (data.get("choices") or [{}])[0] if isinstance(data.get("choices"), list) else {}
+    reason = choice.get("finish_reason")
     logger.warning(
-        "Synthetic completion (attempt %d): provider=%s id=%s finish_reason=%s native_finish_reason=%s error=%s choice_error=%s content=%r",
-        attempt, data.get("provider"), data.get("id"), choice.get("finish_reason"), choice.get("native_finish_reason"),
-        data.get("error"), choice.get("error"), str(chat_message(data).get("content") or "")[:120],
+        "Synthetic completion (attempt %d): finish_reason=%s",
+        attempt, reason if reason in ("stop", "length", "content_filter", "tool_calls", "error") else "unknown",
     )
 
 
@@ -222,7 +222,8 @@ async def _post_json(url: str, headers: dict, base_payload: dict, sampling: dict
         if sampling and response.status_code >= 400 and _is_sampling_param_error(response):
             response = await client.post(url, headers=headers, json=base_payload)
     if response.status_code >= 400:
-        raise HTTPException(status_code=502, detail=f"The AI provider responded with an error: {_safe_provider_error(response)}")
+        error = _safe_provider_error(response, headers.get("Authorization", "").removeprefix("Bearer "))
+        raise HTTPException(status_code=502, detail=f"The AI provider responded with an error: {error}")
     return response.json()
 
 
@@ -252,13 +253,15 @@ def _is_sampling_param_error(response: httpx.Response) -> bool:
     return any(hint in message for hint in _SAMPLING_PARAM_HINTS)
 
 
-def _safe_provider_error(response: httpx.Response) -> str:
+def _safe_provider_error(response: httpx.Response, secret: str = "") -> str:
     try:
         data = response.json()
         message = data.get("error", {}).get("message") or data.get("message")
         if isinstance(message, str):
+            if secret:
+                message = message.replace(secret, "[redacted]")
             return message[:500]
-    except ValueError:
+    except (AttributeError, ValueError):
         pass
     return f"HTTP {response.status_code}"
 
@@ -283,7 +286,7 @@ async def test_provider(provider: str, base_url: str, api_key: str) -> dict:
             if isinstance(remaining, (int, float)):
                 message = f"Key verified. Remaining credit: ${remaining:,.2f}."
             return {"ok": True, "message": message, "models": []}
-        raise HTTPException(status_code=502, detail=f"Could not verify the key: {_safe_provider_error(response)}")
+        raise HTTPException(status_code=502, detail=f"Could not verify the key: {_safe_provider_error(response, api_key)}")
     except HTTPException:
         raise
     except httpx.HTTPError as exc:

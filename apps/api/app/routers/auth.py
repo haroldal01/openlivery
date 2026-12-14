@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -8,7 +8,7 @@ from ..deps import get_current_user
 from ..models import Agency, User
 from ..ratelimit import login_rate_limit
 from ..schemas import LoginRequest, RegisterRequest, UserOut
-from ..security import create_access_token, hash_password, verify_password
+from ..security import create_access_token, hash_password, revoke_session, verify_password
 from ..slugs import unique_slug
 
 
@@ -87,7 +87,8 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(response: Response):
+def logout(response: Response, access_token: str | None = Cookie(default=None), db: Session = Depends(get_db)):
+    revoke_session(db, access_token)
     response.delete_cookie("access_token", path="/")
 
 

@@ -11,6 +11,24 @@ from .whatsapp_inbound import process_inbound, _reply_with_ai, reply_delay_secon
 from .whatsapp import send_channel_message
 
 
+async def confirm_setup(db, event):
+    from .kapso import confirm_hosted_line, lock_client
+
+    channel = db.get(WhatsAppCloudChannel, event.channel_id)
+    if channel:
+        await lock_client(db, channel.client_id)
+        db.refresh(channel)
+        identifier = event.payload["phone_number_id"]
+        if channel.kapso_setup_link_id == event.payload["setup_link_id"] and (
+            not channel.phone_number_id or (channel.phone_number_id == identifier and channel.kapso_issue == "association")
+        ):
+            await confirm_hosted_line(db, channel, identifier)
+            if channel.phone_number_id != identifier or channel.kapso_issue in ("association", "meta"):
+                raise ValueError("Kapso has not confirmed the setup")
+    event.state = "done"
+    db.commit()
+
+
 async def intake(db, event):
     from ..routers.whatsapp_cloud_webhook import apply_incoming_reaction, parse_message, record_status
     from .whatsapp_coexistence import FIELDS, accept_change
@@ -161,7 +179,7 @@ async def deliver(db, event):
 async def run_due(db, limit=20):
     for _ in range(limit):
         event = db.scalar(select(KapsoWebhookEvent).where(
-            KapsoWebhookEvent.state.in_(["pending", "reply_due", "send_due", "processing", "sending"]),
+            KapsoWebhookEvent.state.in_(["pending", "setup_due", "reply_due", "send_due", "processing", "sending"]),
             KapsoWebhookEvent.available_at <= now_utc()).order_by(KapsoWebhookEvent.available_at)
             .with_for_update(skip_locked=True).limit(1))
         if not event:
@@ -178,7 +196,9 @@ async def run_due(db, limit=20):
         event.attempts += 1
         db.commit()
         try:
-            if phase == "pending":
+            if phase == "setup_due":
+                await confirm_setup(db, event)
+            elif phase == "pending":
                 await intake(db, event)
             elif phase == "reply_due":
                 await reply(db, event)

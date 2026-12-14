@@ -1,6 +1,6 @@
 import { BadgeCheck, Facebook, FlaskConical, Globe, Instagram, MessageCircle } from "lucide-react";
 import type { I18nKey } from "@/lib/i18n";
-import type { Client } from "@/types";
+import type { Client, WhatsAppCloudChannel } from "@/types";
 
 /** What a channel's setup view receives. It opens inside the client's
  * Channels tab, which keeps `?channel=<kind>` in the address while it is
@@ -72,6 +72,38 @@ export function requestedLine(): { line: string | null; adding: boolean } {
 }
 
 type Translate = (key: I18nKey, vars?: Record<string, string | number>) => string;
+
+export function whatsappCloudState(line: WhatsAppCloudChannel): "connected" | "blocked" | "pending" | "disconnected" {
+  if (line.provider === "kapso" && (line.kapso_issue === "association" || line.kapso_issue === "billing")) return "blocked";
+  if (line.provider === "kapso" && line.kapso_issue === "meta") return "pending";
+  if (line.provider === "kapso" && line.status !== "error" && (!line.phone_number_id || !line.kapso_webhook_id)) return "pending";
+  if (line.status !== "connected" || !line.is_enabled) return "disconnected";
+  const funding = line.kapso_funding;
+  return line.provider === "kapso" && (funding?.paid_messages_paused || funding?.status === "not_funded" || funding?.status === "revoked")
+    ? "blocked" : "connected";
+}
+
+export function whatsappCloudStatusLabel(state: ReturnType<typeof whatsappCloudState>, t: Translate, line?: WhatsAppCloudChannel) {
+  if (line?.kapso_connection_type) {
+    if (state === "blocked") return t("crm.cannotSend");
+    if (state === "pending") return t("crm.pendingMeta");
+    if (state === "connected") return t(line.kapso_delivery_at ? "crm.operational" : "crm.connectedUntested");
+  }
+  return t(state === "blocked" ? "clients.whatsappCloud.cannotSend"
+    : state === "pending" ? "clients.whatsappCloud.setupPending"
+    : state === "connected" ? "clients.whatsappCloud.statusConnectedLabel" : "clients.whatsappCloud.statusDisconnectedLabel");
+}
+
+export function whatsappCloudSummary(lines: WhatsAppCloudChannel[], t: Translate) {
+  const connected = lines.filter((line) => line.status === "connected").length;
+  const ready = lines.filter((line) => whatsappCloudState(line) === "connected").length;
+  const pending = lines.length - connected;
+  return [
+    t(connected === 1 ? "clients.whatsappCloud.summaryConnectedOne" : "clients.whatsappCloud.summaryConnected", { count: connected }),
+    t(ready === 1 ? "clients.whatsappCloud.summaryReadyOne" : "clients.whatsappCloud.summaryReady", { count: ready }),
+    t(pending === 1 ? "clients.whatsappCloud.summaryPendingOne" : "clients.whatsappCloud.summaryPending", { count: pending }),
+  ].join(" · ");
+}
 
 /** The state dot tone for Meta's quality rating of a WhatsApp number. */
 export function qualityTone(rating?: string | null): "connected" | "pending" | "disconnected" | "off" {

@@ -32,6 +32,8 @@ services:
       STORAGE_DIR: /app/backend/storage
       KAPSO_API_KEY: ${KAPSO_API_KEY:-}
       KAPSO_WEBHOOK_SECRET: ${KAPSO_WEBHOOK_SECRET:-}
+      KAPSO_PROJECT_ID: ${KAPSO_PROJECT_ID:-}
+      KAPSO_PROJECT_WEBHOOK_SECRET: ${KAPSO_PROJECT_WEBHOOK_SECRET:-}
     volumes:
       - backend_storage:/app/backend/storage
     depends_on:

@@ -1,4 +1,4 @@
-# Kapso CRM: setup and pilot
+# Kapso Pro: hosted onboarding and CRM
 
 One installation serves one agency. Each client has its own contacts, inbox,
 opportunities, appointments, agents, WhatsApp lines and portal users. Agency
@@ -11,22 +11,31 @@ Set these variables in the API environment, never in browser build arguments:
 
 ```dotenv
 KAPSO_API_KEY=<Kapso project API key>
-KAPSO_WEBHOOK_SECRET=<random webhook secret>
+KAPSO_WEBHOOK_SECRET=<secret for number webhooks>
+KAPSO_PROJECT_ID=<Kapso project ID>
+KAPSO_PROJECT_WEBHOOK_SECRET=<secret from the Platform webhook>
 FRONTEND_URL=https://crm.example.com
 FOLLOW_UP_SWEEP_SECONDS=15
 COOKIE_SECURE=true
 ```
 
-Generate the webhook secret with `openssl rand -hex 32` and keep it in the
-deployment secret store. After rotating it, use **Verify connection** on each
-line to update its webhook. Provide public HTTPS through your reverse proxy;
-the existing gateway forwards `/api/*` to the API. Keep `ENCRYPTION_KEY` stable.
+Use a Kapso Pro test project and its default Meta app. In Kapso, open
+**Integrations → Webhooks → Platform webhooks → Add Webhook**. Set the URL to
+`https://crm.example.com/api/public/kapso/project/webhook`, subscribe to
+`whatsapp.phone_number.created`, and put the generated signing secret into
+`KAPSO_PROJECT_WEBHOOK_SECRET`. Confirm the project ID matches the project that
+issued `KAPSO_API_KEY`.
 
-Rebuild the API and web services after installing this release. Docker runs
-`alembic upgrade head` on API startup; local deployments must run it first.
-Migration `0054_crm_kapso` adds the CRM tables and durable webhook queue.
-The Kapso worker starts when its key is configured. Setting
-`FOLLOW_UP_SWEEP_SECONDS=0` disables follow-ups and appointment reminders.
+Generate a separate `KAPSO_WEBHOOK_SECRET` for the raw Meta webhooks registered
+automatically on individual numbers. Store all credentials in the server's
+secret store. For rotation, coordinate the new per-number secret with Kapso
+and verify delivery before taking down the old configuration. Provide public
+HTTPS through the reverse proxy and keep `ENCRYPTION_KEY` stable.
+
+Use `alembic upgrade head` before starting the API locally. Docker runs it
+on startup. Migration `0056_kapso_hosted_onboarding` adds nullable fields for
+project, ownership, link expiry and delivery. It does not rewrite any lines or
+change their billing. The message worker starts when the Kapso key is configured.
 
 ## Configure a business
 
@@ -61,8 +70,7 @@ This flow reuses the existing registration and Meta credentials in Kapso.
 It does not run embedded signup, create a Kapso customer, move the remote
 number, or change its funding. Each imported line pins its exact phone number
 ID and Kapso customer (including project numbers without a customer), so a
-portal refresh cannot select a sibling number. A change in remote ownership
-blocks verification and clears the local routing credential for agency review.
+portal refresh cannot select a sibling number. A change in remote ownership blocks sending and surfaces an association issue for agency review.
 Only agency users can list or import project numbers; client portals can
 verify their own lines.
 
@@ -77,27 +85,31 @@ in Kapso; project numbers without a customer also reconnect there.
 
 ### Connect through hosted setup
 
-Use **CRM → WhatsApp → Open connection page**, select the answering agent and
-authorize the number on Kapso's hosted page. Select an existing Kapso line to
-reconnect it instead of creating another local line. New numbers in the agency
-channel screen also use this flow; existing direct Meta channels remain usable.
+From **Clients → Channels → WhatsApp API**, select **Connect my number**, an
+answering agent, and either coexistence with the WhatsApp Business app or a
+dedicated API number. Portal administrators can start the same flow in
+**CRM → WhatsApp**. Operators can work the inbox with their existing permissions.
 
-The server creates or reconciles a Kapso customer using the client's UUID as
-`external_customer_id`, then creates a setup link with
-`meta_billing_mode: "partner_managed"`. Customers do not copy Meta tokens or
-secrets. Kapso's Meta app handles authorization; messages use Kapso afterward.
+The business pays Meta directly under `customer_managed`. The business configures
+its payment method in WhatsApp Manager. Nauvix does not change the funding of
+registered lines. The Spanish Kapso-hosted page handles authorization with
+Kapso's Meta app and does not provision a new number.
 
-After the redirect, the server queries Kapso to confirm the number belongs to
-that client's Kapso customer. Redirect parameters alone never grant ownership.
-It saves the customer, number and WABA IDs, visible number and connection state.
-The Kapso project key remains in the server environment.
+Nauvix reuses the Kapso customer matching the client's UUID. It stores the link
+ID, expiry and encrypted URL for the current pending line. Reopen that line to
+resume; if the link expired, generate another. Only a signed event for the
+configured project and customer, or **Verify connection** using Kapso's
+server-side setup status, can advance the setup. Both paths check the number's
+server-side project/customer association before linking it. If the provider
+returns multiple candidates or an existing assignment conflicts, review the
+association in Kapso. Callback query parameters only restore the UI.
 
-**Verify connection** reconciles the webhook and checks Meta funding separately.
-A connected number does not guarantee active funding. Resolve pending,
-revoked or unfunded accounts in Kapso and maintain sufficient credits. An
-existing Meta webhook pointing elsewhere requires operator review in Kapso.
-Coexistence can preserve WhatsApp Business App use where the account supports
-it; availability and reliability must be confirmed with the actual pilot.
+A confirmed line starts as **Connected · needs testing**. A delivery receipt
+for an outbound inbox message makes it **Operational**. If Meta reports a
+payment issue, check WhatsApp Manager and retry an authorized reply. If the
+number is missing from the project, review its association or open a scoped
+reconnection link on the same number. Legacy lines retain their existing
+billing policies and funding display.
 
 ## Inbox, delivery and consent
 
@@ -148,26 +160,25 @@ including human replies and templates. Failed/ambiguous attempts reserve send
 quota conservatively; reservations are displayed separately. Reconcile Kapso,
 Meta, hosting and AI costs against their invoices. Reported AI cost is in USD.
 
-## Pilot acceptance
+## Isolated acceptance
 
-The intended pilot is `+502 5309 4054`. No real connection or message exchange
-was performed while preparing this release: server credentials and public
-HTTPS remain pending. Once configured, verify with authorized test contacts:
+Use a disposable PostgreSQL database. The API fixtures recreate its tables.
+From `apps/api`, with the dependencies installed:
 
-- Hosted setup, customer/number ownership, webhook readiness and funding.
-- Reception, a reply, an attachment and its delivery receipt in the CRM.
-- One lead and reply when the same event is replayed.
-- A valid booking; a competing booking must fail without overlapping.
-- Employee takeover stops the bot.
-- A consented reminder uses an approved template outside the reply window;
-  withdrawal of consent skips a subsequent reminder.
-- The message cap works and recording a payment changes the balance once.
+```sh
+TEST_DATABASE_URL=postgresql+psycopg://nauvix:nauvix@localhost:5432/nauvix_test \
+  pytest -q tests/test_crm_kapso.py tests/test_whatsapp_cloud.py tests/test_portal_roles.py
+```
 
-Complete this pilot and deployment checks before onboarding paying clients.
+Run `npm run build` from `apps/web` to validate the client UI. The Kapso tests
+simulate two businesses and never call a real Kapso or Meta project. For a live
+acceptance test, use an explicitly authorized test line and contact. Verify
+both eligible onboarding modes, reception, a reply and its delivery receipt.
 
 ## Provider references
 
 - [Customer onboarding](https://docs.kapso.ai/docs/platform/customer-guide)
-- [Kapso-managed Meta app](https://docs.kapso.ai/docs/platform/tech-providers/overview)
-- [Setup links](https://docs.kapso.ai/docs/platform/setup-links/manage)
-- [Pricing](https://kapso.com/pricing) and [terms](https://kapso.com/terms)
+- [Hosted setup links](https://docs.kapso.ai/docs/platform/setup-links/create-and-configure)
+- [Connection detection](https://docs.kapso.ai/docs/platform/setup-links/detect-connection)
+- [Kapso webhooks](https://docs.kapso.ai/docs/platform/webhooks/overview)
+- [Meta message billing](https://docs.kapso.ai/docs/whatsapp/meta-message-billing)

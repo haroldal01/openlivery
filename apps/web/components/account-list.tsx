@@ -10,10 +10,10 @@ export type AccountRow = { id: string; title: string; inboxName: string; agentNa
  * way in. The channel page shows this until an account is picked. */
 export function AccountList({ rows, summary, addLabel, openLabel, onOpen, onAdd }: {
   rows: AccountRow[]; summary: string; addLabel: string; openLabel: string;
-  onOpen: (id: string) => void; onAdd: () => void;
+  onOpen: (id: string) => void; onAdd?: () => void;
 }) {
   return <section className="account-list">
-    <div className="account-list-head"><p>{summary}</p><button type="button" className="button secondary" onClick={onAdd}><Plus size={15} /> {addLabel}</button></div>
+    <div className="account-list-head"><p>{summary}</p>{onAdd && <button type="button" className="button secondary" onClick={onAdd}><Plus size={15} /> {addLabel}</button>}</div>
     <ul className="channel-accounts">{rows.map((row) => <li key={row.id}>
       <i className={`channel-state-dot ${row.state}`} aria-hidden="true" />
       <span className="account-id"><strong>{row.title}</strong><small>{row.inboxName}</small></span>

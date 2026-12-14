@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
+from ..config import get_settings
 from ..models import Appointment, Client, ClientPayment, Contact, Conversation, Message, Opportunity, UsageRecord, now_utc
 from ..schemas_crm import AppointmentIn, BillingIn, CRMSettings, OpportunityIn
 from .tools.specs import ToolSpec
@@ -355,6 +356,10 @@ def reserve_kapso_message(phone_number_id):
             WhatsAppCloudChannel.phone_number_id == phone_number_id, WhatsAppCloudChannel.provider == "kapso"))
         if not channel or not channel.is_enabled or channel.status != "connected":
             raise HTTPException(409, "The Kapso line is disconnected")
+        if channel.kapso_issue in ("association", "meta") or (
+            channel.kapso_project_id and channel.kapso_project_id != get_settings().kapso_project_id
+        ):
+            raise HTTPException(409, "Verify the Kapso line association before sending")
         client = db.scalar(select(Client).where(Client.id == channel.client_id).with_for_update())
         if not client.is_active or (client.billing or {}).get("status") == "suspended":
             raise HTTPException(409, "Messaging is suspended for this business")

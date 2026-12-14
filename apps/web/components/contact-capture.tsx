@@ -35,8 +35,15 @@ export function ContactCaptureEditor({ agentId, clientId }: { agentId: string; c
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  const [baseline, setBaseline] = useState<CaptureConfig | null>(null);
+  const fields = available.filter((field) => field.key in picked).map((field) => ({ field_key: field.key, channels: picked[field.key] }));
+  const dirty = baseline !== null && (enabled !== baseline.enabled || fields.length !== baseline.fields.length || fields.some((field) => {
+    const savedField = baseline.fields.find((item) => item.field_key === field.field_key);
+    return !savedField || savedField.channels.length !== field.channels.length || field.channels.some((channel) => !savedField.channels.includes(channel));
+  }));
 
   const apply = (config: CaptureConfig) => {
+    setBaseline(config);
     setEnabled(config.enabled);
     setAvailable(config.available);
     setChannels(config.channels);
@@ -74,9 +81,9 @@ export function ContactCaptureEditor({ agentId, clientId }: { agentId: string; c
   });
 
   async function save() {
+    if (!dirty || busy) return;
     setBusy(true); setError(""); setSaved(false);
     try {
-      const fields = available.filter((field) => field.key in picked).map((field) => ({ field_key: field.key, channels: picked[field.key] }));
       apply(await api<CaptureConfig>(`/agents/${agentId}/capture`, { method: "PUT", body: JSON.stringify({ enabled, fields }) }));
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
@@ -126,7 +133,7 @@ export function ContactCaptureEditor({ agentId, clientId }: { agentId: string; c
           </>}
           {error && <Alert>{error}</Alert>}
           <div className="form-footer escalation-footer">
-            <span className="escalation-save">{saved && <span className="escalation-saved">{t("agents.escalation.savedNote")}</span>}<button type="button" className="button primary" onClick={save} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : t("agents.capture.save")}</button></span>
+            <span className="escalation-save">{saved && <span className="escalation-saved">{t("agents.escalation.savedNote")}</span>}{dirty && <button type="button" className="button primary" onClick={save} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : t("agents.capture.save")}</button>}</span>
           </div>
         </>}
       </div>
